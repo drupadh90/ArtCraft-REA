@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -54,6 +55,21 @@ class ArtCraftReaBridgeTests(unittest.TestCase):
             content = pkt_out.read_text(encoding="utf-8")
             self.assertIn("EV-001", content)
             self.assertIn("ArtCraft-REA Clean-Room Builder Packet", content)
+
+    def test_works_from_external_working_directory(self) -> None:
+        original_cwd = Path.cwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            ext_dir = Path(tmp)
+            sample = ext_dir / "sample.bin"
+            sample.write_bytes(b"PFRM\x01\x00\x00\x00hello-world")
+            os.chdir(ext_dir)
+            try:
+                rc = cli_main(["inspect", "--input", "sample.bin", "--out", "out.json"])
+                self.assertEqual(rc, 0)
+                packet = json.loads((ext_dir / "out.json").read_text(encoding="utf-8"))
+                self.assertEqual(packet["size_bytes"], len(b"PFRM\x01\x00\x00\x00hello-world"))
+            finally:
+                os.chdir(original_cwd)
 
 
 if __name__ == "__main__":

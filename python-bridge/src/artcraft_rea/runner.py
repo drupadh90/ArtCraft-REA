@@ -138,7 +138,7 @@ def run_rust_tool(
 
     return run_command(
         [str(exe), *args],
-        cwd=repo.root,
+        cwd=Path.cwd(),
         env=build_rust_env(),
         allow_exit_codes=allow_exit_codes,
     )
