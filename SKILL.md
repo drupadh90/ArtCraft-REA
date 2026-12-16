@@ -147,13 +147,10 @@ Every `evidence.json` ledger MUST validate against `re-evidence`:
 ### Installing From GitHub Into Any Workspace
 - Repository: `https://github.com/drupadh90/ArtCraft-REA`
 - Archive (`.zip`): `https://github.com/drupadh90/ArtCraft-REA/archive/refs/heads/main.zip`
-- Quick install into a project skill directory (`.agents/skills/artcraft-rea`):
-  ```bash
-  git clone https://github.com/drupadh90/ArtCraft-REA.git .agents/skills/artcraft-rea
-  cargo build --manifest-path .agents/skills/artcraft-rea/rust-core/Cargo.toml --bins
-  python3 -m pip install -e .agents/skills/artcraft-rea/python-bridge
-  ```
-  Once installed via `pip install -e`, invoke `artcraft-rea <subcommand>` from any working directory (or without installing, set `PYTHONPATH=<skill_dir>/python-bridge/src` and run `python -m artcraft_rea <subcommand>`).
+- Single-line terminal install (into `.agents/skills/artcraft-rea`):
+  - macOS / Linux: `curl -fsSL https://raw.githubusercontent.com/drupadh90/ArtCraft-REA/main/install.sh | bash`
+  - Windows PowerShell: `irm https://raw.githubusercontent.com/drupadh90/ArtCraft-REA/main/install.ps1 | iex`
+  - Once installed, invoke `artcraft-rea <subcommand>` from any working directory (or without pip install, set `PYTHONPATH=<skill_dir>/python-bridge/src` and run `python -m artcraft_rea <subcommand>`).
 
 ### Verification Commands (From Skill Root)
 
