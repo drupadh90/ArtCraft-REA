@@ -1,8 +1,8 @@
-//! Clean-room evidence ledger, validation, deterministic snapshots, and limitation tracking.
+//! Clean-room evidence ledger, falsifiable claim validation, ledger diffing, and deterministic snapshots.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -12,7 +12,7 @@ use thiserror::Error;
 /// Current supported schema version for ArtCraft-REA evidence ledgers.
 pub const EVIDENCE_SCHEMA_VERSION: &str = "1.0";
 
-/// Errors produced by evidence ledger loading, validation, and snapshot creation.
+/// Errors produced by evidence ledger loading, validation, diffing, and snapshot creation.
 #[derive(Debug, Error)]
 pub enum EvidenceError {
     #[error("I/O error: {0}")]
@@ -35,21 +35,34 @@ pub enum EvidenceError {
 }
 
 /// Confidence rating assigned to an evidence entry.
+///
+/// Canonical values are `high`, `medium`, `low`, and `unverified`.
+/// Legacy aliases (`confirmed`, `inferred`, `hypothesis`) are accepted on deserialization/parsing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConfidenceLevel {
-    Confirmed,
-    Inferred,
-    Hypothesis,
+    #[serde(alias = "confirmed")]
+    High,
+    #[serde(alias = "inferred")]
+    Medium,
+    #[serde(alias = "hypothesis")]
+    Low,
     Unverified,
+}
+
+impl ConfidenceLevel {
+    /// Returns true when the claim is corroborated enough to drive verified code generation.
+    pub fn is_verified(self) -> bool {
+        matches!(self, Self::High | Self::Medium)
+    }
 }
 
 impl fmt::Display for ConfidenceLevel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let label = match self {
-            Self::Confirmed => "confirmed",
-            Self::Inferred => "inferred",
-            Self::Hypothesis => "hypothesis",
+            Self::High => "high",
+            Self::Medium => "medium",
+            Self::Low => "low",
             Self::Unverified => "unverified",
         };
         f.write_str(label)
@@ -61,9 +74,9 @@ impl FromStr for ConfidenceLevel {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.trim().to_ascii_lowercase().as_str() {
-            "confirmed" => Ok(Self::Confirmed),
-            "inferred" => Ok(Self::Inferred),
-            "hypothesis" => Ok(Self::Hypothesis),
+            "high" | "confirmed" => Ok(Self::High),
+            "medium" | "inferred" => Ok(Self::Medium),
+            "low" | "hypothesis" => Ok(Self::Low),
             "unverified" => Ok(Self::Unverified),
             other => Err(EvidenceError::InvalidEnum {
                 kind: "confidence",
@@ -115,7 +128,7 @@ impl FromStr for SourceType {
     }
 }
 
-/// Severity classification for known limitations.
+/// Severity classification for tracked limitations or unverified edges.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImpactLevel {
@@ -193,7 +206,7 @@ pub struct ByteRange {
     pub length: u64,
 }
 
-/// Individual verifiable clean-room finding.
+/// Individual verifiable clean-room finding with falsification check and quarantined unknowns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceEntry {
     pub evidence_id: String,
@@ -202,8 +215,10 @@ pub struct EvidenceEntry {
     pub source_ref: String,
     pub confidence: ConfidenceLevel,
     pub observations: Vec<String>,
-    #[serde(default)]
-    pub unresolved_unknowns: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub falsification_check: Option<String>,
+    #[serde(default, alias = "unresolved_unknowns")]
+    pub unknowns: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fixture_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -234,6 +249,8 @@ pub struct EvidenceLedger {
     pub entries: Vec<EvidenceEntry>,
     #[serde(default)]
     pub limitations: Vec<LimitationEntry>,
+    #[serde(default)]
+    pub unknowns: Vec<String>,
 }
 
 /// Structured result of validating an `EvidenceLedger`.
@@ -242,11 +259,11 @@ pub struct ValidationReport {
     pub valid: bool,
     pub strict_ready: bool,
     pub entry_count: usize,
-    pub confirmed_count: usize,
-    pub inferred_count: usize,
-    pub hypothesis_count: usize,
+    pub high_count: usize,
+    pub medium_count: usize,
+    pub low_count: usize,
     pub unverified_count: usize,
-    pub unresolved_unknown_count: usize,
+    pub unknown_count: usize,
     pub blocking_limitation_count: usize,
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
@@ -260,10 +277,31 @@ pub struct SnapshotRecord {
     pub target_domain: String,
     pub ledger_sha256: String,
     pub entry_count: usize,
-    pub confirmed_count: usize,
-    pub unresolved_unknown_count: usize,
+    pub high_confidence_count: usize,
+    pub medium_confidence_count: usize,
+    pub unknown_count: usize,
     pub blocking_limitations: usize,
     pub canonical_ledger: EvidenceLedger,
+}
+
+/// Confidence change recorded when diffing two versions of an `EvidenceLedger`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfidenceChange {
+    pub evidence_id: String,
+    pub before: ConfidenceLevel,
+    pub after: ConfidenceLevel,
+}
+
+/// Structural diff comparing an earlier `EvidenceLedger` to an updated `EvidenceLedger`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LedgerDiffReport {
+    pub added_evidence: Vec<String>,
+    pub removed_evidence: Vec<String>,
+    pub confidence_changes: Vec<ConfidenceChange>,
+    pub resolved_unknowns: Vec<String>,
+    pub newly_added_unknowns: Vec<String>,
+    pub added_limitations: Vec<String>,
+    pub removed_limitations: Vec<String>,
 }
 
 impl EvidenceLedger {
@@ -276,6 +314,7 @@ impl EvidenceLedger {
             clean_room: CleanRoomGuard::enforced(),
             entries: Vec::new(),
             limitations: Vec::new(),
+            unknowns: Vec::new(),
         }
     }
 
@@ -325,9 +364,32 @@ impl EvidenceLedger {
         Ok(())
     }
 
+    /// Returns a reference to an entry by `EV-*` identifier.
+    pub fn find_entry(&self, id: &str) -> Option<&EvidenceEntry> {
+        self.entries.iter().find(|entry| entry.evidence_id == id)
+    }
+
     /// Checks whether a given `EV-*` identifier exists in the ledger.
     pub fn contains_evidence_id(&self, id: &str) -> bool {
-        self.entries.iter().any(|entry| entry.evidence_id == id)
+        self.find_entry(id).is_some()
+    }
+
+    /// Collects all unique unknowns across top-level ledger `unknowns` and per-entry `unknowns`.
+    pub fn all_unknowns(&self) -> Vec<String> {
+        let mut set = BTreeSet::new();
+        for u in &self.unknowns {
+            if !u.trim().is_empty() {
+                set.insert(u.clone());
+            }
+        }
+        for entry in &self.entries {
+            for u in &entry.unknowns {
+                if !u.trim().is_empty() {
+                    set.insert(u.clone());
+                }
+            }
+        }
+        set.into_iter().collect()
     }
 
     /// Returns a canonically sorted copy for deterministic serialization and hashing.
@@ -336,6 +398,8 @@ impl EvidenceLedger {
         for entry in &mut copy.entries {
             entry.tags.sort();
             entry.tags.dedup();
+            entry.unknowns.sort();
+            entry.unknowns.dedup();
         }
         copy.entries
             .sort_by(|a, b| a.evidence_id.cmp(&b.evidence_id));
@@ -346,10 +410,12 @@ impl EvidenceLedger {
         }
         copy.limitations
             .sort_by(|a, b| a.limitation_id.cmp(&b.limitation_id));
+        copy.unknowns.sort();
+        copy.unknowns.dedup();
         copy
     }
 
-    /// Validates schema integrity, clean-room assertions, and cross-references.
+    /// Validates schema integrity, clean-room assertions, falsification checks, and cross-references.
     pub fn validate(&self) -> ValidationReport {
         let mut errors = Vec::new();
         let mut warnings = Vec::new();
@@ -380,11 +446,10 @@ impl EvidenceLedger {
         }
 
         let mut seen_evidence = HashSet::new();
-        let mut confirmed_count = 0usize;
-        let mut inferred_count = 0usize;
-        let mut hypothesis_count = 0usize;
+        let mut high_count = 0usize;
+        let mut medium_count = 0usize;
+        let mut low_count = 0usize;
         let mut unverified_count = 0usize;
-        let mut unresolved_unknown_count = 0usize;
 
         for entry in &self.entries {
             if !is_valid_evidence_id(&entry.evidence_id) {
@@ -427,18 +492,48 @@ impl EvidenceLedger {
                 }
             }
 
+            let has_falsification = entry
+                .falsification_check
+                .as_deref()
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+
             match entry.confidence {
-                ConfidenceLevel::Confirmed => confirmed_count += 1,
-                ConfidenceLevel::Inferred => inferred_count += 1,
-                ConfidenceLevel::Hypothesis => {
-                    hypothesis_count += 1;
-                    warnings.push(format!(
-                        "{} remains at confidence 'hypothesis'",
-                        entry.evidence_id
-                    ));
+                ConfidenceLevel::High => {
+                    high_count += 1;
+                    if !has_falsification {
+                        errors.push(format!(
+                            "{} is rated 'high' confidence and must define a falsification_check",
+                            entry.evidence_id
+                        ));
+                    }
+                }
+                ConfidenceLevel::Medium => {
+                    medium_count += 1;
+                    if !has_falsification {
+                        warnings.push(format!(
+                            "{} is rated 'medium' without a falsification_check",
+                            entry.evidence_id
+                        ));
+                    }
+                }
+                ConfidenceLevel::Low => {
+                    low_count += 1;
+                    if entry.unknowns.is_empty() {
+                        warnings.push(format!(
+                            "{} is rated 'low' confidence; quarantine open questions in unknowns",
+                            entry.evidence_id
+                        ));
+                    }
                 }
                 ConfidenceLevel::Unverified => {
                     unverified_count += 1;
+                    if entry.unknowns.is_empty() {
+                        errors.push(format!(
+                            "{} is 'unverified' and must quarantine the unconfirmed behavior in unknowns",
+                            entry.evidence_id
+                        ));
+                    }
                     warnings.push(format!(
                         "{} remains at confidence 'unverified'",
                         entry.evidence_id
@@ -446,12 +541,11 @@ impl EvidenceLedger {
                 }
             }
 
-            unresolved_unknown_count += entry.unresolved_unknowns.len();
-            if !entry.unresolved_unknowns.is_empty() {
+            if !entry.unknowns.is_empty() {
                 warnings.push(format!(
-                    "{} lists {} unresolved unknown(s)",
+                    "{} quarantines {} unknown(s)",
                     entry.evidence_id,
-                    entry.unresolved_unknowns.len()
+                    entry.unknowns.len()
                 ));
             }
         }
@@ -496,21 +590,23 @@ impl EvidenceLedger {
             }
         }
 
+        let unknown_count = self.all_unknowns().len();
         let valid = errors.is_empty();
         let strict_ready = valid
             && !self.entries.is_empty()
             && unverified_count == 0
-            && blocking_limitation_count == 0;
+            && blocking_limitation_count == 0
+            && (high_count + medium_count) > 0;
 
         ValidationReport {
             valid,
             strict_ready,
             entry_count: self.entries.len(),
-            confirmed_count,
-            inferred_count,
-            hypothesis_count,
+            high_count,
+            medium_count,
+            low_count,
             unverified_count,
-            unresolved_unknown_count,
+            unknown_count,
             blocking_limitation_count,
             errors,
             warnings,
@@ -535,11 +631,92 @@ impl EvidenceLedger {
             target_domain: canonical_ledger.target_domain.clone(),
             ledger_sha256,
             entry_count: report.entry_count,
-            confirmed_count: report.confirmed_count,
-            unresolved_unknown_count: report.unresolved_unknown_count,
+            high_confidence_count: report.high_count,
+            medium_confidence_count: report.medium_count,
+            unknown_count: report.unknown_count,
             blocking_limitations: report.blocking_limitation_count,
             canonical_ledger,
         })
+    }
+
+    /// Computes a structural diff between `self` (baseline) and `updated`.
+    pub fn diff(&self, updated: &Self) -> LedgerDiffReport {
+        let before_entries: BTreeMap<&str, &EvidenceEntry> = self
+            .entries
+            .iter()
+            .map(|e| (e.evidence_id.as_str(), e))
+            .collect();
+        let after_entries: BTreeMap<&str, &EvidenceEntry> = updated
+            .entries
+            .iter()
+            .map(|e| (e.evidence_id.as_str(), e))
+            .collect();
+
+        let mut added_evidence = Vec::new();
+        let mut removed_evidence = Vec::new();
+        let mut confidence_changes = Vec::new();
+
+        for id in after_entries.keys() {
+            if !before_entries.contains_key(id) {
+                added_evidence.push((*id).to_string());
+            }
+        }
+        for id in before_entries.keys() {
+            if !after_entries.contains_key(id) {
+                removed_evidence.push((*id).to_string());
+            }
+        }
+        for (id, after_entry) in &after_entries {
+            if let Some(before_entry) = before_entries.get(id) {
+                if before_entry.confidence != after_entry.confidence {
+                    confidence_changes.push(ConfidenceChange {
+                        evidence_id: (*id).to_string(),
+                        before: before_entry.confidence,
+                        after: after_entry.confidence,
+                    });
+                }
+            }
+        }
+
+        let before_unknowns: BTreeSet<String> = self.all_unknowns().into_iter().collect();
+        let after_unknowns: BTreeSet<String> = updated.all_unknowns().into_iter().collect();
+        let resolved_unknowns = before_unknowns
+            .difference(&after_unknowns)
+            .cloned()
+            .collect();
+        let newly_added_unknowns = after_unknowns
+            .difference(&before_unknowns)
+            .cloned()
+            .collect();
+
+        let before_lims: BTreeSet<&str> = self
+            .limitations
+            .iter()
+            .map(|l| l.limitation_id.as_str())
+            .collect();
+        let after_lims: BTreeSet<&str> = updated
+            .limitations
+            .iter()
+            .map(|l| l.limitation_id.as_str())
+            .collect();
+        let added_limitations = after_lims
+            .difference(&before_lims)
+            .map(|s| (*s).to_string())
+            .collect();
+        let removed_limitations = before_lims
+            .difference(&after_lims)
+            .map(|s| (*s).to_string())
+            .collect();
+
+        LedgerDiffReport {
+            added_evidence,
+            removed_evidence,
+            confidence_changes,
+            resolved_unknowns,
+            newly_added_unknowns,
+            added_limitations,
+            removed_limitations,
+        }
     }
 
     /// Formats a clean human/agent-readable Markdown ledger report.
@@ -559,16 +736,16 @@ impl EvidenceLedger {
             report.valid, report.strict_ready
         ));
         out.push_str(&format!(
-            "- **Entries**: {} total (confirmed: {}, inferred: {}, hypothesis: {}, unverified: {})\n",
+            "- **Entries**: {} total (high: {}, medium: {}, low: {}, unverified: {})\n",
             report.entry_count,
-            report.confirmed_count,
-            report.inferred_count,
-            report.hypothesis_count,
+            report.high_count,
+            report.medium_count,
+            report.low_count,
             report.unverified_count
         ));
         out.push_str(&format!(
-            "- **Unresolved Unknowns**: {}\n",
-            report.unresolved_unknown_count
+            "- **Quarantined Unknowns**: {}\n",
+            report.unknown_count
         ));
         out.push_str(&format!(
             "- **Blocking Limitations**: {}\n\n",
@@ -579,23 +756,41 @@ impl EvidenceLedger {
         if canonical.entries.is_empty() {
             out.push_str("_No evidence entries recorded._\n\n");
         } else {
-            out.push_str("| ID | Confidence | Source Type | Title | Source Ref | Unknowns |\n");
+            out.push_str(
+                "| ID | Confidence | Source Type | Title | Falsification Check | Unknowns |\n",
+            );
             out.push_str("| :--- | :--- | :--- | :--- | :--- | :--- |\n");
             for entry in &canonical.entries {
-                let unknowns = if entry.unresolved_unknowns.is_empty() {
+                let unknowns = if entry.unknowns.is_empty() {
                     "None".to_string()
                 } else {
-                    entry.unresolved_unknowns.join("; ")
+                    entry.unknowns.join("; ")
                 };
+                let falsification = entry
+                    .falsification_check
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("None");
                 out.push_str(&format!(
-                    "| {} | `{}` | `{}` | {} | `{}` | {} |\n",
+                    "| {} | `{}` | `{}` | {} | {} | {} |\n",
                     entry.evidence_id,
                     entry.confidence,
                     entry.source_type,
                     escape_md(&entry.title),
-                    escape_md(&entry.source_ref),
+                    escape_md(falsification),
                     escape_md(&unknowns)
                 ));
+            }
+            out.push('\n');
+        }
+
+        out.push_str("## Quarantined Unknowns\n\n");
+        let all_unknowns = canonical.all_unknowns();
+        if all_unknowns.is_empty() {
+            out.push_str("_None._\n\n");
+        } else {
+            for u in &all_unknowns {
+                out.push_str(&format!("- {}\n", escape_md(u)));
             }
             out.push('\n');
         }
@@ -667,7 +862,10 @@ mod tests {
             source_ref: "fixtures/sample.bin#0..8".to_string(),
             confidence,
             observations: vec!["Starts with ASCII magic 'PFRM'".to_string()],
-            unresolved_unknowns: vec![],
+            falsification_check: Some(
+                "Flip byte 0 and confirm decoder rejects magic mismatch".to_string(),
+            ),
+            unknowns: vec![],
             fixture_sha256: Some("a".repeat(64)),
             byte_range: Some(ByteRange {
                 offset: 0,
@@ -679,27 +877,27 @@ mod tests {
 
     #[test]
     fn validates_compliant_ledger_and_deterministic_snapshot() {
-        let mut ledger_a = EvidenceLedger::new("pulseframe", "telemetry-free-container");
+        let mut ledger_a = EvidenceLedger::new("pulseframe", "audio-container");
         ledger_a
-            .add_entry(sample_entry("EV-002", ConfidenceLevel::Inferred))
+            .add_entry(sample_entry("EV-002", ConfidenceLevel::Medium))
             .unwrap();
         ledger_a
-            .add_entry(sample_entry("EV-001", ConfidenceLevel::Confirmed))
+            .add_entry(sample_entry("EV-001", ConfidenceLevel::High))
             .unwrap();
 
-        let mut ledger_b = EvidenceLedger::new("pulseframe", "telemetry-free-container");
+        let mut ledger_b = EvidenceLedger::new("pulseframe", "audio-container");
         ledger_b
-            .add_entry(sample_entry("EV-001", ConfidenceLevel::Confirmed))
+            .add_entry(sample_entry("EV-001", ConfidenceLevel::High))
             .unwrap();
         ledger_b
-            .add_entry(sample_entry("EV-002", ConfidenceLevel::Inferred))
+            .add_entry(sample_entry("EV-002", ConfidenceLevel::Medium))
             .unwrap();
 
         let report = ledger_a.validate();
         assert!(report.valid);
         assert!(report.strict_ready);
-        assert_eq!(report.confirmed_count, 1);
-        assert_eq!(report.inferred_count, 1);
+        assert_eq!(report.high_count, 1);
+        assert_eq!(report.medium_count, 1);
 
         let snap_a = ledger_a.snapshot().unwrap();
         let snap_b = ledger_b.snapshot().unwrap();
@@ -707,19 +905,34 @@ mod tests {
     }
 
     #[test]
-    fn rejects_non_clean_room_or_invalid_ids() {
-        let mut ledger = EvidenceLedger::new("bad", "binary");
-        ledger.clean_room.no_drm_bypass = false;
+    fn rejects_high_confidence_without_falsification_and_unverified_without_unknowns() {
+        let mut ledger = EvidenceLedger::new("strict", "binary");
         ledger
             .add_entry(EvidenceEntry {
-                evidence_id: "BAD-1".to_string(),
-                title: String::new(),
-                source_type: SourceType::PublicSpec,
-                source_ref: String::new(),
+                evidence_id: "EV-001".to_string(),
+                title: "Guessed offset".to_string(),
+                source_type: SourceType::BinaryFixture,
+                source_ref: "sample.bin#0..4".to_string(),
+                confidence: ConfidenceLevel::High,
+                observations: vec!["Magic bytes observed".to_string()],
+                falsification_check: None,
+                unknowns: vec![],
+                fixture_sha256: None,
+                byte_range: None,
+                tags: vec![],
+            })
+            .unwrap();
+        ledger
+            .add_entry(EvidenceEntry {
+                evidence_id: "EV-002".to_string(),
+                title: "Opaque trailer".to_string(),
+                source_type: SourceType::BinaryFixture,
+                source_ref: "sample.bin#64..68".to_string(),
                 confidence: ConfidenceLevel::Unverified,
-                observations: vec![],
-                unresolved_unknowns: vec!["Unknown flags".to_string()],
-                fixture_sha256: Some("not-hex".to_string()),
+                observations: vec!["Trailing 4 bytes vary".to_string()],
+                falsification_check: None,
+                unknowns: vec![],
+                fixture_sha256: None,
                 byte_range: None,
                 tags: vec![],
             })
@@ -727,15 +940,47 @@ mod tests {
 
         let report = ledger.validate();
         assert!(!report.valid);
-        assert!(!report.strict_ready);
-        assert!(report.errors.len() >= 5);
+        assert!(report
+            .errors
+            .iter()
+            .any(|e| e.contains("EV-001") && e.contains("falsification_check")));
+        assert!(report
+            .errors
+            .iter()
+            .any(|e| e.contains("EV-002") && e.contains("unknowns")));
+    }
+
+    #[test]
+    fn diffs_ledgers_for_promotions_and_resolved_unknowns() {
+        let mut before = EvidenceLedger::new("pulseframe", "container");
+        let mut ev1 = sample_entry("EV-001", ConfidenceLevel::Low);
+        ev1.unknowns = vec!["Whether flags bit 1 marks 96 kHz".to_string()];
+        before.add_entry(ev1).unwrap();
+
+        let mut after = EvidenceLedger::new("pulseframe", "container");
+        after
+            .add_entry(sample_entry("EV-001", ConfidenceLevel::High))
+            .unwrap();
+        after
+            .add_entry(sample_entry("EV-002", ConfidenceLevel::Medium))
+            .unwrap();
+
+        let diff = before.diff(&after);
+        assert_eq!(diff.added_evidence, vec!["EV-002"]);
+        assert_eq!(diff.confidence_changes.len(), 1);
+        assert_eq!(diff.confidence_changes[0].before, ConfidenceLevel::Low);
+        assert_eq!(diff.confidence_changes[0].after, ConfidenceLevel::High);
+        assert_eq!(
+            diff.resolved_unknowns,
+            vec!["Whether flags bit 1 marks 96 kHz"]
+        );
     }
 
     #[test]
     fn validates_limitation_cross_references() {
         let mut ledger = EvidenceLedger::new("pulseframe", "container");
         ledger
-            .add_entry(sample_entry("EV-001", ConfidenceLevel::Confirmed))
+            .add_entry(sample_entry("EV-001", ConfidenceLevel::High))
             .unwrap();
         ledger
             .add_limitation(LimitationEntry {

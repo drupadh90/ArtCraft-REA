@@ -2,7 +2,7 @@
 
 # ArtCraft-REA
 
-A reusable clean-room reverse-engineering skill and **Python + Rust** toolchain inspired by Brandon Thomas's ArtCraft methodology and Reverse Engineer Anything (REA) workflows.
+A high-rigor clean-room reverse-engineering skill and **Rust-first + Python-orchestrated** toolchain combining **Reverse Engineer Anything (REA)** differential workflows, **Craft-Anything** end-to-end Rust build verification, and Brandon Thomas's **ArtCraft** clean-room methodology.
 
 ## Paste Into Any Coding Agent (1-Line Auto-Download & Use)
 
@@ -53,21 +53,21 @@ Set `ARTCRAFT_SKILL_DIR` before running `install.sh` / `install.ps1` (defaults t
 
 ## Repository Layout
 
-- [`SKILL.md`](SKILL.md) — Skill instructions, clean-room guardrails, 5-step investigation loop, and Evidence Contract.
+- [`SKILL.md`](SKILL.md) — High-rigor playbook: anti-stub/anti-hallucination rules, clean-room boundaries, differential RE loop, falsification contract, and craft-to-completion gates.
 - [`install.sh`](install.sh) / [`install.ps1`](install.ps1) — Single-line installers that download the repo, build `rust-core`, and register `artcraft-rea`.
 - [`rust-core/`](rust-core/Cargo.toml) — Rust Cargo workspace:
-  - `re-evidence` — Evidence ledger, clean-room compliance checks, limitation tracking, and deterministic SHA-256 snapshots.
-  - `re-inspect` — Read-only byte/header inspection, `rayon`-parallel entropy and multi-sample schema inference, byte diffing, and throughput benchmarks.
-  - `re-codegen` — Clean-room Rust crate generator (`library`, `cli`, or `library_and_cli`) with `thiserror` errors, optional `rayon` parallelism, unit tests, and zero telemetry.
-- [`python-bridge/`](python-bridge/pyproject.toml) — Lightweight Python CLI (`artcraft_rea`) wrapping the Rust binaries, managing steps, formatting agent handoff packets, and running smoke checks.
-- [`examples/`](examples/pulseframe/README.md) — End-to-end clean-room `.pfrm` specification, evidence ledger, fixtures, and generated `pulseframe-rs` crate.
+  - `crates/re-evidence` — Evidence ledger (`high|medium|low|unverified`), falsification checks, `unknowns` quarantine, deterministic SHA-256 snapshots, and `diff` across ledger versions.
+  - `crates/re-inspect` — Safe header/magic inspection, typed offset reads (`u8`/`u16`/`u32`/`u64` LE/BE, `cstr`, `lp_u8`/`lp_u16`/`lp_u32`), byte/region diffing with scalar-delta decoding, `rayon` wildcard hex/ASCII/TLV scanning, and multi-sample schema inference.
+  - `crates/re-codegen` — Compilable Rust crate generator from verified `SpecManifest` files (typed headers, bounds-checked readers, `thiserror` error enums, bitflag accessors, optional `state_machine.rs`, `rayon` batch parsing, and automated `tests/integration_tests.rs`).
+- [`python-bridge/`](python-bridge/pyproject.toml) — Lightweight Python CLI (`artcraft_rea`) wrapping `cargo` and Rust tools, running `craft` verification loops, rendering Markdown/JSON handoff reports, and executing smoke checks.
+- [`examples/`](examples/pulseframe/README.md) — Complete differential `.pfrm` analysis + evidence manifest + `SpecManifest` + crafted `pulseframe-rs` crate passing `cargo test`.
 
 ## Quick Verification
 
 ```bash
 # Build & test Rust core workspace
 cargo check --manifest-path rust-core/Cargo.toml --all-targets
-cargo test --manifest-path rust-core/Cargo.toml
+cargo test --manifest-path rust-core/Cargo.toml --workspace
 
 # Run Python orchestrator tests (PowerShell: $env:PYTHONPATH = "python-bridge/src")
 PYTHONPATH=python-bridge/src python -m unittest discover -s python-bridge/tests -v
@@ -75,6 +75,6 @@ PYTHONPATH=python-bridge/src python -m unittest discover -s python-bridge/tests 
 # Run end-to-end smoke check
 PYTHONPATH=python-bridge/src python -m artcraft_rea smoke --workdir .artcraft-smoke
 
-# Test the generated example Rust crate
+# Test the crafted example Rust crate
 cargo test --manifest-path examples/pulseframe-rs/Cargo.toml
 ```

@@ -1,5 +1,5 @@
 {
-  "sample_count": 2,
+  "sample_count": 3,
   "min_size": 76,
   "max_size": 104,
   "common_prefix_len": 6,
@@ -67,8 +67,8 @@
       "width_bytes": 4,
       "endianness": "little",
       "relationship": "equals_total_size",
-      "matching_samples": 2,
-      "total_samples": 2
+      "matching_samples": 3,
+      "total_samples": 3
     }
   ],
   "tlv_hypotheses": [
@@ -80,8 +80,8 @@
         "DATA",
         "SYNC"
       ],
-      "clean_eof_samples": 2,
-      "total_samples": 2
+      "clean_eof_samples": 3,
+      "total_samples": 3
     },
     {
       "start_offset": 52,
@@ -90,8 +90,8 @@
         "DATA",
         "SYNC"
       ],
-      "clean_eof_samples": 2,
-      "total_samples": 2
+      "clean_eof_samples": 3,
+      "total_samples": 3
     }
   ]
 }

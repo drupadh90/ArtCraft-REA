@@ -29,11 +29,14 @@ class ArtCraftReaBridgeTests(unittest.TestCase):
             workdir = Path(tmp) / "smoke"
             result = run_smoke_check(workdir)
             self.assertTrue(result["smoke_passed"])
+            self.assertEqual(result["version_at_offset_4"], 1)
+            self.assertEqual(result["scanned_chunks"], 2)
             self.assertTrue(result["inferred_prefix"].startswith("PFRM"))
             self.assertEqual(result["generated_crate"], "smoke-pulseframe")
             self.assertIn("Valid document:", result["generated_cli_inspect_output"])
             self.assertTrue((workdir / "snapshot.json").is_file())
             self.assertTrue((workdir / "agent_packet.md").is_file())
+            self.assertTrue((workdir / "generated-crate" / "tests" / "integration_tests.rs").is_file())
 
     def test_cli_validate_and_packet_on_example(self) -> None:
         root = find_repo_root()
@@ -45,6 +48,7 @@ class ArtCraftReaBridgeTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             pkt_out = Path(tmp) / "packet.md"
+            json_out = Path(tmp) / "packet.json"
             rc = cli_main(["validate", "--ledger", str(ledger), "--spec", str(spec), "--strict"])
             self.assertEqual(rc, 0)
 
@@ -55,6 +59,23 @@ class ArtCraftReaBridgeTests(unittest.TestCase):
             content = pkt_out.read_text(encoding="utf-8")
             self.assertIn("EV-001", content)
             self.assertIn("ArtCraft-REA Clean-Room Builder Packet", content)
+
+            rc_json = cli_main(
+                [
+                    "packet",
+                    "--ledger",
+                    str(ledger),
+                    "--spec",
+                    str(spec),
+                    "--format",
+                    "json",
+                    "--out",
+                    str(json_out),
+                ]
+            )
+            self.assertEqual(rc_json, 0)
+            parsed = json.loads(json_out.read_text(encoding="utf-8"))
+            self.assertTrue(parsed["gate_passed"])
 
     def test_works_from_external_working_directory(self) -> None:
         original_cwd = Path.cwd()
@@ -68,6 +89,11 @@ class ArtCraftReaBridgeTests(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 packet = json.loads((ext_dir / "out.json").read_text(encoding="utf-8"))
                 self.assertEqual(packet["size_bytes"], len(b"PFRM\x01\x00\x00\x00hello-world"))
+
+                rc_read = cli_main(
+                    ["read-offset", "--input", "sample.bin", "--offset", "4", "--type", "u16le"]
+                )
+                self.assertEqual(rc_read, 0)
             finally:
                 os.chdir(original_cwd)
 

@@ -1,144 +1,132 @@
 ---
 name: artcraft-rea
 description: >-
-  Clean-room reverse-engineering and Rust re-implementation skill inspired by
-  Brandon Thomas's ArtCraft methodology and Reverse Engineer Anything (REA)
-  workflows. Use when reconstructing software capabilities, binary/file formats,
-  protocols, or CLI/application workflows from public specs and black-box
-  observations into verified, memory-safe, zero-telemetry 100% Rust crates.
+  High-rigor clean-room reverse-engineering and Rust re-implementation skill
+  combining Reverse Engineer Anything (REA) differential workflows, Craft-Anything
+  end-to-end Rust build execution, and Brandon Thomas's ArtCraft clean-room
+  methodology. Use when analyzing binary/file formats, protocols, state machines,
+  or software behaviors into verified, zero-telemetry 100% Rust crates passing `cargo test`.
 ---
 
-# ArtCraft-REA: Clean-Room Reverse Engineering & Rust Re-Implementation
+# ArtCraft-REA: High-Rigor Clean-Room Reverse Engineering & Rust Craft Playbook
 
-ArtCraft-REA combines **clean-room engineering** (strict analyst/builder separation driven by verifiable evidence) with a **Rust-first execution engine** (`rust-core`) and a lightweight **Python orchestrator** (`python-bridge`).
+ArtCraft-REA enforces **differential, falsifiable reverse engineering** (REA), **clean-room analyst/builder separation** (ArtCraft), and **craft-to-completion Rust delivery** (`rust-core` + generated Rust targets) orchestrated through a thin Python CLI (`python-bridge`).
 
 ---
 
 ## 1. Trigger Rules
 
-Activate **ArtCraft-REA** when the user asks to:
-- Reverse-engineer or cleanly re-implement a file format, binary header, protocol packet, export artifact, or software capability.
-- Build a clean-room Rust alternative or interoperability tool for an existing application, format, or workflow.
-- Audit, diff, infer schemas from, or document unknown/under-documented binary or structured artifacts with verifiable evidence trails.
+Activate **ArtCraft-REA** when asked to:
+- Reverse-engineer or cleanly re-implement a binary format, file container, protocol packet, state machine, export artifact, or software workflow.
+- Build a memory-safe, zero-telemetry Rust library, CLI, parser, or standalone alternative from public specs and black-box behavior.
+- Perform controlled differential binary/behavior analysis with verifiable evidence and automated `cargo test` proofs.
 
 **Do NOT use this skill to:**
 - Decompile, copy, or redistribute proprietary source code.
-- Bypass licensing checks, activation servers, DRM, anti-tamper, paywalls, or access controls.
-- Build target applications in languages other than Rust when Rust re-implementation is requested.
+- Bypass licensing checks, activation servers, DRM, anti-cheat, anti-tamper, or paywalls.
+- Ship target parsers, libraries, or applications in non-Rust languages or with uncompiled stubs.
 
 ---
 
-## 2. Clean-Room & Rust-First Guardrails
+## 2. Anti-Hallucination & Anti-Stub Rules (Mandatory)
 
-Every session executing ArtCraft-REA MUST enforce these invariants:
-
-1. **Strict Clean-Room Sourcing**: Reconstruct capabilities only from publicly documented specifications, black-box inputs/outputs, exported files, and safe structural/byte observations. Never ingest or mirror proprietary source code.
-2. **No DRM / Licensing Bypass**: Refuse any task involving keygens, license/entitlement circumvention, DRM stripping, or credential bypass.
-3. **Analyst / Builder Firewall**:
-   - **Analyst phase** (`re-inspect` + `re-evidence`): inspects black-box artifacts and public docs, recording factual observations in `evidence.json` and functional requirements in `spec.json`.
-   - **Builder phase** (`re-codegen` + Rust implementation): reads ONLY the sanitized `spec.json` and functional `evidence.json` contract to implement clean-room Rust crates from scratch.
-4. **Evidence Traceability**: Every structural claim, magic byte, field offset, or behavioral rule must map to an `Evidence ID` (`EV-NNN`), explicit `source_ref`, `confidence` level, and `unresolved_unknowns`.
-5. **100% Rust Target Mandate**: Every generated library, CLI, analyzer, or application MUST be written in Rust (`cargo` workspace/crate) with clear module boundaries, idiomatic `Result` / `thiserror` error handling, unit tests, optional `rayon` data-parallelism, and **zero telemetry**.
+Never repeat shallow MVP failures:
+1. **No Stubs or Placeholders**: Never emit `todo!()`, `unimplemented!()`, empty stub functions, or dummy parsers. Every generated crate MUST compile cleanly (`cargo check --all-targets`) and pass `cargo test`.
+2. **No Unproven Magic/Offset Guesses**: Never present a hunch as fact. Every offset, endianness, bitmask, schema field, or state transition used in codegen MUST carry `confidence: "high"` or `"medium"` backed by a `falsification_check` and fixture/doc evidence.
+3. **Quarantine Unconfirmed Behavior**: Anything unconfirmed MUST be explicitly quarantined in `unknowns` (at entry/ledger/spec level) and `QUARANTINED_UNKNOWNS` in Rust—never silently omitted or guessed.
+4. **Never Stop at Raw Hex**: Raw hex dumps or standalone Python scripts are intermediate analyst outputs, never the deliverable. Finish with compiled, tested Rust code and a clear Proven vs. Unknowns report.
+5. **100% Rust Target & Zero Telemetry**: Core tools (`rust-core`) and every generated target crate/app MUST be Rust (`thiserror`/`Result`, optional `rayon`, clear modules, `tests/integration_tests.rs`, `ZERO_TELEMETRY = true`).
 
 ---
 
 ## 3. Repository Architecture
 
-- [`SKILL.md`](./SKILL.md): Methodology, guardrails, investigation loop, and evidence contract.
-- [`rust-core/`](./rust-core/Cargo.toml): Cargo workspace containing:
-  - [`re-evidence`](./rust-core/crates/re-evidence/Cargo.toml): Evidence ledger, clean-room guard validation, deterministic SHA-256 snapshots, and limitation tracking.
-  - [`re-inspect`](./rust-core/crates/re-inspect/Cargo.toml): Safe read-only byte/header inspection, `rayon`-parallel entropy & multi-sample schema inference, byte diffing, and throughput benchmarks.
-  - [`re-codegen`](./rust-core/crates/re-codegen/Cargo.toml): Validated clean-room Rust crate generator (`lib`, `cli`, or `lib+cli`) with round-trip tests and zero telemetry.
-- [`python-bridge/`](./python-bridge/pyproject.toml): Lightweight Python package (`artcraft_rea`) that wraps the Rust binaries, manages investigation state, formats evidence packets for coding agents, and runs smoke checks.
-- [`examples/`](./examples/): End-to-end clean-room specification, evidence ledger, sample fixtures, and generated Rust crate (`pulseframe-rs`).
+- [`SKILL.md`](./SKILL.md): Operational playbook, triggers, clean-room rules, differential RE loop, and verification gates.
+- [`rust-core/`](./rust-core/Cargo.toml): Cargo workspace:
+  - [`crates/re-evidence`](./rust-core/crates/re-evidence/Cargo.toml): Evidence ledger (`high|medium|low|unverified`), falsification checks, `unknowns` quarantine, deterministic SHA-256 snapshots, and `diff` between ledger revisions.
+  - [`crates/re-inspect`](./rust-core/crates/re-inspect/Cargo.toml): Header/magic inspection, bounds-checked typed offset reads (`u8`/`u16`/`u32`/`u64` LE/BE, `cstr`, `lp_u8`/`lp_u16`/`lp_u32`, `bytes:N`), byte/region diffing with LE/BE scalar delta interpretation, `rayon`-parallel wildcard hex/ASCII/TLV chunk scanning, and multi-sample schema inference.
+  - [`crates/re-codegen`](./rust-core/crates/re-codegen/Cargo.toml): Generates complete, compilable Rust crates (`Cargo.toml`, `src/error.rs`, `src/format.rs`, `src/state_machine.rs`, `src/capabilities.rs`, `src/main.rs`, `tests/integration_tests.rs`) from a verified `SpecManifest`—refusing `low`/`unverified` claims.
+- [`python-bridge/`](./python-bridge/pyproject.toml): Thin Python CLI (`artcraft_rea`) wrapping `cargo` and Rust tools, running `craft` verification loops, and rendering Markdown/JSON handoff packets.
+- [`examples/`](./examples/): Complete differential `.pfrm` investigation + `SpecManifest` + crafted Rust crate [`pulseframe-rs`](./examples/pulseframe-rs/Cargo.toml).
 
 ---
 
-## 4. Step-by-Step Investigation Loop
+## 4. Differential & Craft-to-Completion Investigation Loop
 
-Execute the workflow sequentially. Do not jump to code generation before completing the evidence and specification gates.
+Execute all five phases in sequence. Do not advance to code generation until Phase 3 gates pass.
 
-### Step 1 — Scope
-1. Define the target capability, binary/file format, or workflow boundary in plain functional terms.
-2. List permitted public references (RFCs, public format docs, official CLI `--help`, observable exports) and explicitly declare out-of-scope items (e.g., DRM, undocumented telemetry, proprietary codecs).
-3. Initialize the evidence ledger:
+### Phase 1 — Scope & Target Contract
+1. Define exact target inputs, expected Rust crate output (`library`, `cli`, or `library_and_cli`), public specs allowed, and explicit exclusions (no DRM/licensing/anti-cheat, no proprietary source).
+2. Initialize the clean-room project workspace:
    ```bash
    python -m artcraft_rea init --project <name> --domain <domain> --out <work_dir>
    ```
 
-### Step 2 — Observe & Spec Map
-1. Collect representative black-box fixture files (valid minimal samples, variations differing in a single parameter, edge-case inputs) and record their SHA-256 hashes.
-2. Run safe read-only inspection via the Python bridge (which delegates to Rust `re-inspect`):
+### Phase 2 — Differential Analysis & Safe Offset Probing
+Instead of eyeballing raw hex dumps, generate or collect **minimal 1-parameter differential variants** (e.g., two black-box exports changing only one flag, length, or string):
+1. Run read-only inspection, offset reads, chunk/pattern scans, and multi-sample inference:
    ```bash
-   python -m artcraft_rea inspect --input <fixture.bin> --out <packet.json>
+   python -m artcraft_rea inspect --input <sample_a.bin> --out <work_dir>/inspect_a.json
+   python -m artcraft_rea diff --left <sample_a.bin> --right <sample_b.bin> --out <work_dir>/diff.json
+   python -m artcraft_rea read-offset --input <sample_a.bin> --offset 4 --type u16le
+   python -m artcraft_rea scan --input <sample_b.bin> --chunks-from 16 --endian little
+   python -m artcraft_rea infer --dir <fixtures_dir> --out <work_dir>/infer.json
    ```
-3. Map each public spec clause or observable fixture property into `evidence.json` using `re-evidence add` with `source_type`, `source_ref`, and initial `confidence`.
+2. Use `diff.json`'s `scalar_candidates` and `regions` to isolate exact changed offsets, length prefixes, flag bits, and delimiters.
 
-### Step 3 — Byte / Behavior Hypothesis
-1. Generate differential fixtures (e.g., vary one field or input flag at a time) and run parallel Rust inference and diffing:
+### Phase 3 — Falsifiable Hypotheses & Evidence Ledger
+1. Record each finding with an `EV-NNN` ID, `source_type`, `source_ref`, `confidence` (`high | medium | low | unverified`), concrete `observations`, an explicit **`falsification_check`** (how the claim can be disproven by mutating bytes/inputs), and any **`unknowns`**:
    ```bash
-   python -m artcraft_rea infer --inputs <sample1.bin> <sample2.bin> --out <schema_hint.json>
-   python -m artcraft_rea diff --left <sample1.bin> --right <sample2.bin>
+   python -m artcraft_rea add-evidence \
+     --ledger <work_dir>/evidence.json --id EV-001 \
+     --title "Magic header and version field" \
+     --source-type differential_test \
+     --source-ref "diff.json#0..8" \
+     --confidence high \
+     --obs "Bytes 0..4 = 'PFRM'; bytes 4..6 = u16 LE version=1" \
+     --falsification "Flip byte 0 and assert parser returns InvalidMagic" \
+     --offset 0 --length 8
    ```
-2. Record concrete hypotheses (magic bytes, endianness, header offsets, FourCC/TLV chunks, state transitions) as `EV-*` entries.
-3. Promote hypotheses to `confirmed` ONLY when corroborated by either public documentation or controlled black-box round-trip/differential tests.
-4. Log every unverified field, opaque payload, or ambiguity in `unresolved_unknowns` and `limitations`. Never hallucinate certainty for opaque bytes.
-
-### Step 4 — Clean-Room Rust Spec
-1. Author a clean-room `spec.json` describing:
-   - Target `crate_name`, `crate_kind` (`library`, `cli`, or `library_and_cli`), `use_rayon` flag.
-   - Clean-room attestation (`clean_room_only`, `no_proprietary_source`, `no_drm_bypass`, `zero_telemetry` — all `true`).
-   - Verified `format` layout (magic bytes, endianness, header fields with `evidence_id`, optional chunk/TLV container rules) and `capabilities`.
-   - Any remaining `unresolved_unknowns`.
-2. Validate both the evidence ledger and cross-referenced spec before code generation:
+2. Quarantine any unresolved field, flag bit, or opaque payload inside `--unknown` and `add-limitation`.
+3. Track hypothesis promotion across revisions with `diff-ledgers` and seal a deterministic snapshot:
    ```bash
-   python -m artcraft_rea validate --ledger <evidence.json> --spec <spec.json>
-   python -m artcraft_rea snapshot --ledger <evidence.json> --out <snapshot.json>
+   python -m artcraft_rea diff-ledgers --left <old_evidence.json> --right <new_evidence.json>
+   python -m artcraft_rea snapshot --ledger <work_dir>/evidence.json --out <work_dir>/snapshot.json
    ```
 
-### Step 5 — Rust Crate Generation & Verification
-1. Scaffold the 100% Rust crate from the verified specification:
+### Phase 4 — Clean-Room `SpecManifest` (`spec.json`)
+Translate ONLY verified (`high` / `medium`) claims into a versioned `SpecManifest`:
+- `clean_room`: `clean_room_only`, `no_proprietary_source`, `no_drm_bypass`, `zero_telemetry` (all `true`).
+- `format`: `magic_ascii`/`magic_hex`, `endianness`, `header_fields` (`u8|u16|u32|u64|four_cc|bytes|null_string|len_string_u8|len_string_u16|len_string_u32`), `has_chunks`, `expected_total_size_field`, `expected_chunk_count_field`, and `flag_bits`.
+- `state_machine` (optional): `initial_state`, `states`, `transitions` citing verified `EV-*` IDs.
+- `capabilities` and `unknowns`: quarantined unverified edges carried visibly into Rust code.
+- Validate strictly (`re-codegen` rejects `low` or `unverified` citations in verified fields):
+  ```bash
+  python -m artcraft_rea validate --ledger <work_dir>/evidence.json --spec <work_dir>/spec.json --strict
+  ```
+
+### Phase 5 — Craft-to-Completion Rust Build & Verification
+1. Run the automated `craft` pipeline (validates gates -> generates typed Rust crate + `tests/integration_tests.rs` -> executes `cargo check --all-targets` and `cargo test`):
    ```bash
-   python -m artcraft_rea generate --spec <spec.json> --ledger <evidence.json> --out <target_crate_dir>
+   python -m artcraft_rea craft --ledger <work_dir>/evidence.json --spec <work_dir>/spec.json --out <target_crate_dir> --force
    ```
-2. Implement any custom domain algorithms inside the generated crate's Rust modules (`src/format.rs`, `src/capabilities.rs`, `src/error.rs`), preserving clean module boundaries and zero telemetry.
-3. Add golden-fixture unit tests, malformed-input tests, and round-trip encode/decode assertions.
-4. Verify the entire build and produce an agent packet / report:
+2. Implement any target domain algorithms/refinements in the crafted crate's Rust modules (preserving zero `todo!()` and zero telemetry). If compiler errors or test assertions fail, fix and re-run `cargo test` until green.
+3. Produce both Markdown and JSON handoff reports detailing proven invariants vs. quarantined `unknowns`:
    ```bash
-   cargo test --manifest-path <target_crate_dir>/Cargo.toml
-   python -m artcraft_rea packet --ledger <evidence.json> --spec <spec.json> --out <agent_packet.md>
+   python -m artcraft_rea packet --ledger <work_dir>/evidence.json --spec <work_dir>/spec.json --format markdown --out <work_dir>/agent_packet.md
+   python -m artcraft_rea packet --ledger <work_dir>/evidence.json --spec <work_dir>/spec.json --format json --out <work_dir>/agent_packet.json
    ```
 
 ---
 
-## 5. Evidence Contract
+## 5. Evidence Contract & Confidence Gate
 
-Every `evidence.json` ledger MUST validate against `re-evidence`:
-
-| Field | Type | Requirement |
+| Confidence | Allowed in Verified Spec? | Requirement |
 | :--- | :--- | :--- |
-| `schema_version` | string | Must be `"1.0"` |
-| `project_name` | string | Non-empty identifier |
-| `target_domain` | string | Functional domain (e.g., `"binary-container"`, `"audio-export"`) |
-| `clean_room` | object | `{ clean_room_only, prohibited_sources_excluded, no_drm_bypass, telemetry_disabled }` (all `true`) |
-| `entries` | array | List of `EvidenceEntry` records |
-| `limitations` | array | List of `LimitationEntry` records (`LIM-NNN`) |
-
-### `EvidenceEntry` Fields
-- `evidence_id`: Unique ID matching `EV-[A-Za-z0-9_-]+` (e.g., `EV-001`).
-- `title`: Short factual claim.
-- `source_type`: One of `public_spec`, `black_box_output`, `binary_fixture`, `protocol_capture`, `differential_test`.
-- `source_ref`: Verifiable citation (RFC/spec section, file path + byte range, or test command).
-- `confidence`: One of `confirmed`, `inferred`, `hypothesis`, `unverified`.
-- `observations`: Non-empty list of observed facts.
-- `unresolved_unknowns`: List of open questions or opaque byte ranges (may be empty if fully confirmed).
-- `fixture_sha256`: Optional 64-char lowercase hex SHA-256 of the source artifact.
-- `byte_range`: Optional `{ "offset": u64, "length": u64 }`.
-
-### Confidence Promotion Rule
-- `unverified` -> `hypothesis`: Observed in >= 1 sample or inferred via `re-inspect`.
-- `hypothesis` -> `inferred`: Corroborated across >= 2 differential samples via `re-inspect infer` / `diff`.
-- `inferred` -> `confirmed`: Independently verified against a public specification OR confirmed via black-box round-trip/reference decoder output.
+| `high` (alias `confirmed`) | Yes | Backed by public spec OR controlled round-trip/differential proof + mandatory `falsification_check` |
+| `medium` (alias `inferred`) | Yes | Corroborated across >= 2 differential samples or clean structural scan |
+| `low` (alias `hypothesis`) | **No** | Single-sample or tentative hypothesis; quarantine open questions in `unknowns` |
+| `unverified` | **No** | Opaque or untested behavior; MUST declare non-empty `unknowns` |
 
 ---
 
@@ -154,19 +142,17 @@ Every `evidence.json` ledger MUST validate against `re-evidence`:
 
 ### Verification Commands (From Skill Root)
 
-Run these commands from the repository root to verify `rust-core`, `python-bridge`, and `examples`:
-
 ```bash
-# 1. Build and test the Rust core workspace
-cargo check --manifest-path rust-core/Cargo.toml
-cargo test --manifest-path rust-core/Cargo.toml
+# 1. Build and test the entire Rust workspace
+cargo check --manifest-path rust-core/Cargo.toml --all-targets
+cargo test --manifest-path rust-core/Cargo.toml --workspace
 
-# 2. Run Python bridge unit tests and end-to-end smoke check
+# 2. Run Python orchestrator unit tests and end-to-end smoke check
 PYTHONPATH=python-bridge/src python -m unittest discover -s python-bridge/tests -v
 PYTHONPATH=python-bridge/src python -m artcraft_rea smoke --workdir .artcraft-smoke
 
-# 3. Verify the generated example Rust crate
+# 3. Verify the crafted example Rust crate
 cargo test --manifest-path examples/pulseframe-rs/Cargo.toml
 ```
 
-(On Windows PowerShell, set `$env:PYTHONPATH = "python-bridge/src"` before invoking `python -m ...`.)
+(On Windows PowerShell, set `$env:PYTHONPATH = "python-bridge/src"` before running `python -m ...`.)

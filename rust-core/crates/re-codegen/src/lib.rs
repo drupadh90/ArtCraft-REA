@@ -1,11 +1,11 @@
-//! Clean-room Rust crate generator from verified ArtCraft-REA specifications.
+//! Clean-room Rust crate generator from verified ArtCraft-REA `SpecManifest` files.
 
 pub mod spec;
 pub mod template;
 
 use re_evidence::EvidenceLedger;
 use serde::{Deserialize, Serialize};
-use spec::{CleanRoomSpec, CodegenError, SpecValidationReport};
+use spec::{CodegenError, SpecManifest, SpecValidationReport};
 use std::fs;
 use std::path::{Path, PathBuf};
 use template::render_crate_files;
@@ -19,10 +19,10 @@ pub struct GenerationReport {
     pub validation: SpecValidationReport,
 }
 
-/// Validates a `CleanRoomSpec` (optionally cross-checking an `EvidenceLedger`) and generates
-/// a complete 100% Rust crate in `out_dir`.
+/// Validates a `SpecManifest` (optionally enforcing confidence gates against an `EvidenceLedger`)
+/// and generates a complete 100% Rust crate in `out_dir`.
 pub fn generate_crate(
-    spec: &CleanRoomSpec,
+    spec: &SpecManifest,
     ledger: Option<&EvidenceLedger>,
     out_dir: impl AsRef<Path>,
     force: bool,
@@ -69,21 +69,26 @@ mod tests {
     use re_evidence::{ConfidenceLevel, EvidenceEntry, SourceType};
     use spec::{
         CapabilitySpec, CleanRoomAttestation, CrateKind, Endianness, FieldKind, FieldSpec,
-        FormatSpec, SPEC_SCHEMA_VERSION,
+        FlagBitSpec, FormatSpec, StateMachineSpec, TransitionSpec, SPEC_SCHEMA_VERSION,
     };
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn sample_ledger() -> EvidenceLedger {
+    fn sample_ledger(conf: ConfidenceLevel) -> EvidenceLedger {
         let mut ledger = EvidenceLedger::new("pulseframe", "audio-frame");
         ledger
             .add_entry(EvidenceEntry {
                 evidence_id: "EV-001".to_string(),
                 title: "Magic header".to_string(),
                 source_type: SourceType::BinaryFixture,
-                source_ref: "fixtures/sample.pfrm#0..4".to_string(),
-                confidence: ConfidenceLevel::Confirmed,
+                source_ref: "fixtures/sample.pfrm#0..8".to_string(),
+                confidence: conf,
                 observations: vec!["ASCII magic 'PFRM'".to_string()],
-                unresolved_unknowns: vec![],
+                falsification_check: Some("Flip magic byte and assert InvalidMagic".to_string()),
+                unknowns: if conf.is_verified() {
+                    vec![]
+                } else {
+                    vec!["Needs corroboration".to_string()]
+                },
                 fixture_sha256: None,
                 byte_range: None,
                 tags: vec![],
@@ -92,8 +97,8 @@ mod tests {
         ledger
     }
 
-    fn sample_spec() -> CleanRoomSpec {
-        CleanRoomSpec {
+    fn sample_spec() -> SpecManifest {
+        SpecManifest {
             spec_version: SPEC_SCHEMA_VERSION.to_string(),
             crate_name: "pulseframe-demo".to_string(),
             crate_kind: CrateKind::LibraryAndCli,
@@ -112,15 +117,55 @@ mod tests {
                 magic_ascii: Some("PFRM".to_string()),
                 magic_hex: None,
                 endianness: Endianness::Little,
-                header_fields: vec![FieldSpec {
-                    name: "version".to_string(),
-                    kind: FieldKind::U16,
-                    byte_len: None,
-                    expected_const: Some(1),
-                    description: "Format version".to_string(),
+                header_fields: vec![
+                    FieldSpec {
+                        name: "version".to_string(),
+                        kind: FieldKind::U16,
+                        endianness: None,
+                        byte_len: None,
+                        expected_const: Some(1),
+                        description: "Format version".to_string(),
+                        evidence_id: "EV-001".to_string(),
+                    },
+                    FieldSpec {
+                        name: "flags".to_string(),
+                        kind: FieldKind::U16,
+                        endianness: None,
+                        byte_len: None,
+                        expected_const: None,
+                        description: "Header bitmask".to_string(),
+                        evidence_id: "EV-001".to_string(),
+                    },
+                    FieldSpec {
+                        name: "total_bytes".to_string(),
+                        kind: FieldKind::U32,
+                        endianness: None,
+                        byte_len: None,
+                        expected_const: None,
+                        description: "Declared size".to_string(),
+                        evidence_id: "EV-001".to_string(),
+                    },
+                ],
+                has_chunks: true,
+                expected_total_size_field: Some("total_bytes".to_string()),
+                expected_chunk_count_field: None,
+                flag_bits: vec![FlagBitSpec {
+                    name: "stereo_96k".to_string(),
+                    field_name: "flags".to_string(),
+                    bit: 1,
+                    description: "Marks 96kHz stereo stream".to_string(),
                     evidence_id: "EV-001".to_string(),
                 }],
-                has_chunks: true,
+            }),
+            state_machine: Some(StateMachineSpec {
+                initial_state: "Empty".to_string(),
+                states: vec!["Empty".to_string(), "Parsed".to_string()],
+                transitions: vec![TransitionSpec {
+                    from_state: "Empty".to_string(),
+                    event: "ParseHeader".to_string(),
+                    to_state: "Parsed".to_string(),
+                    evidence_id: "EV-001".to_string(),
+                }],
             }),
             capabilities: vec![CapabilitySpec {
                 id: "CAP-001".to_string(),
@@ -129,28 +174,37 @@ mod tests {
                 evidence_ids: vec!["EV-001".to_string()],
                 inputs: vec!["&[u8]".to_string()],
                 outputs: vec!["Document".to_string()],
-                unresolved_unknowns: vec![],
+                unknowns: vec![],
             }],
-            unresolved_unknowns: vec!["Optional CRC chunk unverified".to_string()],
+            unknowns: vec!["Optional CRC chunk unverified".to_string()],
         }
     }
 
     #[test]
-    fn rejects_missing_ledger_evidence_reference() {
+    fn rejects_missing_or_low_confidence_ledger_evidence() {
         let mut spec = sample_spec();
         spec.required_evidence_ids.push("EV-404".to_string());
-        let ledger = sample_ledger();
+        let ledger = sample_ledger(ConfidenceLevel::High);
         let report = spec.validate(Some(&ledger));
         assert!(!report.valid);
         assert!(report
             .errors
             .iter()
             .any(|e| e.contains("EV-404") && e.contains("does not exist")));
+
+        let low_ledger = sample_ledger(ConfidenceLevel::Low);
+        let spec_ok_ids = sample_spec();
+        let low_report = spec_ok_ids.validate(Some(&low_ledger));
+        assert!(!low_report.valid);
+        assert!(low_report
+            .errors
+            .iter()
+            .any(|e| e.contains("EV-001") && e.contains("confidence='low'")));
     }
 
     #[test]
-    fn generates_crate_files_cleanly() {
-        let ledger = sample_ledger();
+    fn generates_crate_with_integration_tests_and_state_machine() {
+        let ledger = sample_ledger(ConfidenceLevel::High);
         let spec = sample_spec();
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -161,10 +215,17 @@ mod tests {
         let report = generate_crate(&spec, Some(&ledger), &temp_dir, true).unwrap();
         assert!(report.generated_files.contains(&"Cargo.toml".to_string()));
         assert!(report.generated_files.contains(&"src/format.rs".to_string()));
-        assert!(report.generated_files.contains(&"src/main.rs".to_string()));
+        assert!(report
+            .generated_files
+            .contains(&"src/state_machine.rs".to_string()));
+        assert!(report
+            .generated_files
+            .contains(&"tests/integration_tests.rs".to_string()));
 
         let format_rs = fs::read_to_string(temp_dir.join("src/format.rs")).unwrap();
         assert!(format_rs.contains("pub fn parse_many_parallel"));
+        assert!(format_rs.contains("CleanRoomError::SizeMismatch"));
+        assert!(format_rs.contains("pub fn is_stereo_96k"));
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

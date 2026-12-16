@@ -1,7 +1,8 @@
-//! Bounds-checked binary cursor, known magic signatures, and safe ASCII extraction.
+//! Bounds-checked binary cursor, safe scalar/string offset reads, signatures, and ASCII extraction.
 
 use crate::error::InspectError;
 use serde::{Deserialize, Serialize};
+use std::str::FromStr;
 
 /// Known public container/format signature match.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +31,85 @@ pub struct CandidateHeaderWord {
     pub ascii_preview: String,
 }
 
+/// Supported typed offset read kinds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OffsetReadKind {
+    U8,
+    U16Le,
+    U16Be,
+    U32Le,
+    U32Be,
+    U64Le,
+    U64Be,
+    CStr,
+    LpU8,
+    LpU16Le,
+    LpU16Be,
+    LpU32Le,
+    LpU32Be,
+    Bytes(usize),
+}
+
+impl FromStr for OffsetReadKind {
+    type Err = InspectError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let lower = s.trim().to_ascii_lowercase();
+        match lower.as_str() {
+            "u8" => Ok(Self::U8),
+            "u16le" | "u16_le" => Ok(Self::U16Le),
+            "u16be" | "u16_be" => Ok(Self::U16Be),
+            "u32le" | "u32_le" => Ok(Self::U32Le),
+            "u32be" | "u32_be" => Ok(Self::U32Be),
+            "u64le" | "u64_le" => Ok(Self::U64Le),
+            "u64be" | "u64_be" => Ok(Self::U64Be),
+            "cstr" | "null_str" => Ok(Self::CStr),
+            "lp_u8" => Ok(Self::LpU8),
+            "lp_u16le" | "lp_u16_le" => Ok(Self::LpU16Le),
+            "lp_u16be" | "lp_u16_be" => Ok(Self::LpU16Be),
+            "lp_u32le" | "lp_u32_le" => Ok(Self::LpU32Le),
+            "lp_u32be" | "lp_u32_be" => Ok(Self::LpU32Be),
+            _ => {
+                if let Some(rest) = lower.strip_prefix("bytes:") {
+                    let count: usize = rest.parse().map_err(|_| {
+                        InspectError::InvalidParameter(format!("invalid bytes:<N> width '{s}'"))
+                    })?;
+                    if count == 0 {
+                        return Err(InspectError::InvalidParameter(
+                            "bytes:<N> requires N >= 1".to_string(),
+                        ));
+                    }
+                    Ok(Self::Bytes(count))
+                } else {
+                    Err(InspectError::InvalidParameter(format!(
+                        "unsupported offset read type '{s}'"
+                    )))
+                }
+            }
+        }
+    }
+}
+
+/// Decoded typed value returned from `read_value_at`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
+pub enum TypedReadValue {
+    Integer(u64),
+    Text(String),
+    HexBytes(String),
+}
+
+/// Structured result of a bounds-checked read at a byte offset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OffsetReadResult {
+    pub offset: usize,
+    pub bytes_consumed: usize,
+    pub next_offset: usize,
+    pub raw_hex: String,
+    pub decoded: TypedReadValue,
+}
+
 /// Bounds-checked read-only cursor over an immutable byte slice.
 #[derive(Debug, Clone, Copy)]
 pub struct SafeCursor<'a> {
@@ -43,6 +123,18 @@ impl<'a> SafeCursor<'a> {
         Self { data, pos: 0 }
     }
 
+    /// Creates a new cursor positioned at `offset` or returns `UnexpectedEof`.
+    pub fn at(data: &'a [u8], offset: usize) -> Result<Self, InspectError> {
+        if offset > data.len() {
+            return Err(InspectError::UnexpectedEof {
+                offset: data.len(),
+                needed: offset.saturating_sub(data.len()),
+                available: 0,
+            });
+        }
+        Ok(Self { data, pos: offset })
+    }
+
     /// Current byte offset.
     pub fn position(&self) -> usize {
         self.pos
@@ -51,6 +143,19 @@ impl<'a> SafeCursor<'a> {
     /// Remaining unread bytes.
     pub fn remaining(&self) -> usize {
         self.data.len().saturating_sub(self.pos)
+    }
+
+    /// Moves cursor to `offset` within bounds.
+    pub fn seek(&mut self, offset: usize) -> Result<(), InspectError> {
+        if offset > self.data.len() {
+            return Err(InspectError::UnexpectedEof {
+                offset: self.data.len(),
+                needed: offset - self.data.len(),
+                available: 0,
+            });
+        }
+        self.pos = offset;
+        Ok(())
     }
 
     /// Reads an exact slice of `len` bytes or returns `UnexpectedEof`.
@@ -66,6 +171,11 @@ impl<'a> SafeCursor<'a> {
         let slice = &self.data[self.pos..self.pos + len];
         self.pos += len;
         Ok(slice)
+    }
+
+    /// Reads a single `u8`.
+    pub fn read_u8(&mut self) -> Result<u8, InspectError> {
+        Ok(self.read_bytes(1)?[0])
     }
 
     /// Reads a little-endian `u16`.
@@ -91,6 +201,118 @@ impl<'a> SafeCursor<'a> {
         let bytes = self.read_bytes(4)?;
         Ok(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
     }
+
+    /// Reads a little-endian `u64`.
+    pub fn read_u64_le(&mut self) -> Result<u64, InspectError> {
+        let bytes = self.read_bytes(8)?;
+        let mut arr = [0u8; 8];
+        arr.copy_from_slice(bytes);
+        Ok(u64::from_le_bytes(arr))
+    }
+
+    /// Reads a big-endian `u64`.
+    pub fn read_u64_be(&mut self) -> Result<u64, InspectError> {
+        let bytes = self.read_bytes(8)?;
+        let mut arr = [0u8; 8];
+        arr.copy_from_slice(bytes);
+        Ok(u64::from_be_bytes(arr))
+    }
+
+    /// Reads a null-terminated UTF-8 string up to `max_len` payload bytes.
+    pub fn read_cstr(&mut self, max_len: usize) -> Result<String, InspectError> {
+        let start = self.pos;
+        let search_end = self.data.len().min(start.saturating_add(max_len));
+        let window = &self.data[start..search_end];
+        let Some(rel_nul) = window.iter().position(|&b| b == 0) else {
+            return Err(InspectError::UnterminatedString {
+                offset: start,
+                max_len,
+            });
+        };
+        let text_bytes = &window[..rel_nul];
+        let text = std::str::from_utf8(text_bytes).map_err(|err| InspectError::InvalidUtf8 {
+            offset: start,
+            details: err.to_string(),
+        })?;
+        self.pos = start + rel_nul + 1;
+        Ok(text.to_string())
+    }
+
+    /// Reads a `u8`-length-prefixed UTF-8 string.
+    pub fn read_len_string_u8(&mut self) -> Result<String, InspectError> {
+        let len = self.read_u8()? as usize;
+        self.read_utf8_exact(len)
+    }
+
+    /// Reads a `u16` little-endian length-prefixed UTF-8 string.
+    pub fn read_len_string_u16_le(&mut self) -> Result<String, InspectError> {
+        let len = self.read_u16_le()? as usize;
+        self.read_utf8_exact(len)
+    }
+
+    /// Reads a `u16` big-endian length-prefixed UTF-8 string.
+    pub fn read_len_string_u16_be(&mut self) -> Result<String, InspectError> {
+        let len = self.read_u16_be()? as usize;
+        self.read_utf8_exact(len)
+    }
+
+    /// Reads a `u32` little-endian length-prefixed UTF-8 string.
+    pub fn read_len_string_u32_le(&mut self) -> Result<String, InspectError> {
+        let len = self.read_u32_le()? as usize;
+        self.read_utf8_exact(len)
+    }
+
+    /// Reads a `u32` big-endian length-prefixed UTF-8 string.
+    pub fn read_len_string_u32_be(&mut self) -> Result<String, InspectError> {
+        let len = self.read_u32_be()? as usize;
+        self.read_utf8_exact(len)
+    }
+
+    fn read_utf8_exact(&mut self, len: usize) -> Result<String, InspectError> {
+        let start = self.pos;
+        let bytes = self.read_bytes(len)?;
+        let text = std::str::from_utf8(bytes).map_err(|err| InspectError::InvalidUtf8 {
+            offset: start,
+            details: err.to_string(),
+        })?;
+        Ok(text.to_string())
+    }
+}
+
+/// Safely reads and decodes a scalar, string, or fixed slice at `offset`.
+pub fn read_value_at(
+    data: &[u8],
+    offset: usize,
+    kind: OffsetReadKind,
+    max_str_len: usize,
+) -> Result<OffsetReadResult, InspectError> {
+    let mut cursor = SafeCursor::at(data, offset)?;
+    let decoded = match kind {
+        OffsetReadKind::U8 => TypedReadValue::Integer(u64::from(cursor.read_u8()?)),
+        OffsetReadKind::U16Le => TypedReadValue::Integer(u64::from(cursor.read_u16_le()?)),
+        OffsetReadKind::U16Be => TypedReadValue::Integer(u64::from(cursor.read_u16_be()?)),
+        OffsetReadKind::U32Le => TypedReadValue::Integer(u64::from(cursor.read_u32_le()?)),
+        OffsetReadKind::U32Be => TypedReadValue::Integer(u64::from(cursor.read_u32_be()?)),
+        OffsetReadKind::U64Le => TypedReadValue::Integer(cursor.read_u64_le()?),
+        OffsetReadKind::U64Be => TypedReadValue::Integer(cursor.read_u64_be()?),
+        OffsetReadKind::CStr => TypedReadValue::Text(cursor.read_cstr(max_str_len)?),
+        OffsetReadKind::LpU8 => TypedReadValue::Text(cursor.read_len_string_u8()?),
+        OffsetReadKind::LpU16Le => TypedReadValue::Text(cursor.read_len_string_u16_le()?),
+        OffsetReadKind::LpU16Be => TypedReadValue::Text(cursor.read_len_string_u16_be()?),
+        OffsetReadKind::LpU32Le => TypedReadValue::Text(cursor.read_len_string_u32_le()?),
+        OffsetReadKind::LpU32Be => TypedReadValue::Text(cursor.read_len_string_u32_be()?),
+        OffsetReadKind::Bytes(len) => TypedReadValue::HexBytes(encode_hex(cursor.read_bytes(len)?)),
+    };
+    let next_offset = cursor.position();
+    let raw_hex = encode_hex(&data[offset..next_offset]);
+
+    Ok(OffsetReadResult {
+        offset,
+        bytes_consumed: next_offset - offset,
+        next_offset,
+        raw_hex,
+        decoded,
+    })
 }
 
 struct MagicEntry {

@@ -1,0 +1,64 @@
+{
+  "left_size": 76,
+  "right_size": 76,
+  "size_delta": 0,
+  "common_prefix_len": 6,
+  "differing_bytes_in_overlap": 1,
+  "total_differing_bytes": 1,
+  "similarity_ratio": 0.9868,
+  "regions": [
+    {
+      "offset": 6,
+      "length": 1,
+      "left_length": 1,
+      "right_length": 1,
+      "left_hex": "00",
+      "right_hex": "02",
+      "scalar_candidates": [
+        {
+          "width_bytes": 1,
+          "endianness": "none",
+          "left_value": 0,
+          "right_value": 2
+        },
+        {
+          "width_bytes": 2,
+          "endianness": "little",
+          "left_value": 0,
+          "right_value": 2
+        },
+        {
+          "width_bytes": 2,
+          "endianness": "big",
+          "left_value": 0,
+          "right_value": 512
+        },
+        {
+          "width_bytes": 4,
+          "endianness": "little",
+          "left_value": 4980736,
+          "right_value": 4980738
+        },
+        {
+          "width_bytes": 4,
+          "endianness": "big",
+          "left_value": 19456,
+          "right_value": 33573888
+        },
+        {
+          "width_bytes": 8,
+          "endianness": "little",
+          "left_value": 562949958402048,
+          "right_value": 562949958402050
+        },
+        {
+          "width_bytes": 8,
+          "endianness": "big",
+          "left_value": 83562883711488,
+          "right_value": 144198750959567360
+        }
+      ]
+    }
+  ],
+  "truncated_regions": false
+}

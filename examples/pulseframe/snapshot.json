@@ -2,10 +2,11 @@
   "schema_version": "1.0",
   "project_name": "pulseframe",
   "target_domain": "audio-container",
-  "ledger_sha256": "62933b2c357368f6f8dd70a305744a006c1e8b76e0422d34cdc3e2058be8c71c",
+  "ledger_sha256": "d7f3045395a5a282afd0cf03c98d603ec2e070de2c23ab78e7a0bc8c51a01aff",
   "entry_count": 3,
-  "confirmed_count": 2,
-  "unresolved_unknown_count": 2,
+  "high_confidence_count": 2,
+  "medium_confidence_count": 1,
+  "unknown_count": 2,
   "blocking_limitations": 0,
   "canonical_ledger": {
     "schema_version": "1.0",
@@ -20,37 +21,40 @@
     "entries": [
       {
         "evidence_id": "EV-001",
-        "title": "Magic header PFRM, version=1, and flags u16 LE",
-        "source_type": "binary_fixture",
-        "source_ref": "examples/pulseframe/fixtures/minimal.pfrm#0..8",
-        "confidence": "confirmed",
+        "title": "Magic header PFRM, u16 LE version=1, and u16 LE flags bit 1",
+        "source_type": "differential_test",
+        "source_ref": "examples/pulseframe/packets/diff_flags.json#0..8",
+        "confidence": "high",
         "observations": [
-          "Offset 0..4 contains ASCII magic 'PFRM' (5046524d)",
-          "Offset 4..6 contains u16 LE version=1",
-          "Offset 6..8 varies between 0 and 2 across black-box exports (flags)"
+          "Offset 0..4 = ASCII 'PFRM' across all 3 fixtures",
+          "Offset 4..6 = u16 LE version=1",
+          "1-variable diff (minimal vs minimal_flags_bit1) isolates offset 6..8 u16 LE 0 -> 2 (bit 1)"
         ],
-        "unresolved_unknowns": [],
+        "falsification_check": "Flip byte 0 for InvalidMagic or flip bit 1 at offset 6 and assert is_stereo_96k()",
+        "unknowns": [],
         "fixture_sha256": "3c95b2b180f56fd96341bd3b24976f71bb953ceb57018ab9f46d522a75d55d08",
         "byte_range": {
           "offset": 0,
           "length": 8
         },
         "tags": [
+          "differential",
           "header",
           "magic"
         ]
       },
       {
         "evidence_id": "EV-002",
-        "title": "Declared total file length and chunk count in header bytes 8..16",
+        "title": "Declared total file length (offset 8) and chunk count (offset 12)",
         "source_type": "differential_test",
         "source_ref": "examples/pulseframe/packets/infer.json#length_hypotheses",
-        "confidence": "confirmed",
+        "confidence": "high",
         "observations": [
-          "Offset 8..12 u32 LE equals exact byte size (76B and 104B)",
-          "Offset 12..16 u32 LE equals TLV chunk count (2 and 3)"
+          "Offset 8..12 u32 LE equals exact file byte size (76B and 104B)",
+          "Offset 12..16 u32 LE equals exact TLV chunk count (2 and 3)"
         ],
-        "unresolved_unknowns": [],
+        "falsification_check": "Append 1 byte without updating offset 8 -> SizeMismatch; omit a chunk count -> ChunkCountMismatch",
+        "unknowns": [],
         "fixture_sha256": "f0e007dea05d70fa223b7d8a5830ac4f0f22573a01615c5dfe0ec14918b36b40",
         "byte_range": {
           "offset": 8,
@@ -63,17 +67,18 @@
       },
       {
         "evidence_id": "EV-003",
-        "title": "FourCC + u32 LE TLV chunk sequence beginning at offset 16",
+        "title": "FourCC + u32 LE TLV chunk table starting at offset 16",
         "source_type": "differential_test",
-        "source_ref": "examples/pulseframe/packets/infer.json#tlv_hypotheses",
-        "confidence": "inferred",
+        "source_ref": "examples/pulseframe/packets/scan_chunks.json",
+        "confidence": "medium",
         "observations": [
-          "META, SYNC, and DATA chunks parse to exact EOF in both samples",
+          "re-inspect scan walks META, SYNC, and DATA chunks cleanly to EOF (clean_eof=true)",
           "META payload stores UTF-8 key=value sample_rate/channels metadata"
         ],
-        "unresolved_unknowns": [
-          "Bit definitions inside flags field beyond bit 1 (stereo/96k marker)",
-          "Optional trailing CRC32 checksum chunk presence in extended files"
+        "falsification_check": "Extend chunk payload length past remaining bytes and assert ChunkOutOfBounds",
+        "unknowns": [
+          "Flags bits 0 and 2..15 outside bit 1 remain unobserved in minimal exports",
+          "Optional trailing CRC32 checksum chunk format in extended files remains unverified"
         ],
         "byte_range": {
           "offset": 16,
@@ -88,13 +93,14 @@
     "limitations": [
       {
         "limitation_id": "LIM-001",
-        "description": "Extended trailer CRC32 and full flags bitmask semantics are unverified in minimal exports",
+        "description": "Extended trailer CRC32 and flags bits outside bit 1 are unverified in minimal exports",
         "impact": "degraded",
         "related_evidence": [
           "EV-003"
         ],
-        "mitigation": "Preserve unknown flags verbatim and reject out-of-bounds or non-ASCII chunk tags"
+        "mitigation": "Quarantine unknown flag bits verbatim and enforce strict size/chunk-count/bounds validation"
       }
-    ]
+    ],
+    "unknowns": []
   }
 }

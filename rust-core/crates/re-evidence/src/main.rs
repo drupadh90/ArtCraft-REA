@@ -31,6 +31,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "add-limitation" => cmd_add_limitation(rest),
         "validate" => cmd_validate(rest),
         "snapshot" => cmd_snapshot(rest),
+        "diff" => cmd_diff(rest),
         "report" => cmd_report(rest),
         other => Err(format!("unknown subcommand '{other}'. Run with --help").into()),
     }
@@ -39,20 +40,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 fn print_usage() {
     println!(
         "\
-re-evidence — Clean-room evidence ledger & deterministic snapshot tool
+re-evidence — Clean-room evidence ledger, falsification gate, diff, & snapshot tool
 
 USAGE:
   re-evidence init --project <name> --domain <domain> --out <ledger.json>
   re-evidence add --ledger <ledger.json> --id <EV-001> --title <text>
                   --source-type <public_spec|black_box_output|binary_fixture|protocol_capture|differential_test>
-                  --source-ref <text> --confidence <confirmed|inferred|hypothesis|unverified>
-                  --obs <text> [--obs <text>...] [--unknown <text>...] [--sha256 <hex>]
+                  --source-ref <text> --confidence <high|medium|low|unverified>
+                  --obs <text> [--obs <text>...] [--falsification <text>]
+                  [--unknown <text>...] [--sha256 <hex>]
                   [--offset <u64> --length <u64>] [--tag <tag>...]
   re-evidence add-limitation --ledger <ledger.json> --id <LIM-001> --description <text>
                              --impact <blocking|degraded|cosmetic> --mitigation <text>
                              [--evidence <EV-001>...]
   re-evidence validate --ledger <ledger.json> [--strict]
   re-evidence snapshot --ledger <ledger.json> --out <snapshot.json>
+  re-evidence diff --left <old_ledger.json> --right <new_ledger.json> [--out <diff.json>]
   re-evidence report --ledger <ledger.json> [--format markdown|json]"
     );
 }
@@ -78,7 +81,8 @@ fn cmd_add(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     if observations.is_empty() {
         return Err("at least one --obs <text> flag is required".into());
     }
-    let unresolved_unknowns = collect_args(args, "--unknown");
+    let falsification_check = optional_arg(args, "--falsification");
+    let unknowns = collect_args(args, "--unknown");
     let fixture_sha256 = optional_arg(args, "--sha256");
     let tags = collect_args(args, "--tag");
 
@@ -99,7 +103,8 @@ fn cmd_add(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         source_ref,
         confidence,
         observations,
-        unresolved_unknowns,
+        falsification_check,
+        unknowns,
         fixture_sha256,
         byte_range,
         tags,
@@ -172,6 +177,26 @@ fn cmd_snapshot(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     }
     let json = serde_json::to_string_pretty(&snap)?;
     fs::write(&out, format!("{json}\n"))?;
+    println!("{json}");
+    Ok(())
+}
+
+fn cmd_diff(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let left_path = require_arg(args, "--left")?;
+    let right_path = require_arg(args, "--right")?;
+    let left = EvidenceLedger::load(left_path)?;
+    let right = EvidenceLedger::load(right_path)?;
+    let diff = left.diff(&right);
+    let json = serde_json::to_string_pretty(&diff)?;
+
+    if let Some(out) = optional_arg(args, "--out") {
+        if let Some(parent) = std::path::Path::new(&out).parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+        fs::write(&out, format!("{json}\n"))?;
+    }
     println!("{json}");
     Ok(())
 }

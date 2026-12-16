@@ -11,12 +11,26 @@ pub const MAGIC: &[u8] = &[0x50, 0x46, 0x52, 0x4d];
 pub struct Header {
     /// Container format version (must equal 1) (Evidence: EV-001)
     pub version: u16,
-    /// Bitmask flags (bit 1 observed on 96 kHz stereo exports; unknown bits preserved) (Evidence: EV-001)
+    /// Bitmask flags (bit 1 proven on 96 kHz stereo differential fixture; unknown bits preserved) (Evidence: EV-001)
     pub flags: u16,
     /// Declared total file length in bytes (Evidence: EV-002)
     pub declared_total_bytes: u32,
     /// Number of TLV chunks following the 16-byte header (Evidence: EV-002)
     pub chunk_count: u32,
+}
+
+impl Header {
+    /// Marks 96 kHz stereo container variant (verified via 1-variable differential fixture) (Evidence: EV-001)
+    pub fn is_stereo_96k(&self) -> bool {
+        (self.flags & (1u16 << 1)) != 0
+    }
+
+    /// Sets or clears `stereo_96k` in `flags`.
+    pub fn set_stereo_96k(&mut self, enabled: bool) {
+        let mask: u16 = 1u16 << 1;
+        if enabled { self.flags |= mask; } else { self.flags &= !mask; }
+    }
+
 }
 
 /// FourCC-tagged payload chunk.
@@ -27,7 +41,7 @@ pub struct Chunk {
 }
 
 impl Chunk {
-    /// Returns the FourCC tag as ASCII when valid printable ASCII.
+    /// Returns the FourCC tag as ASCII when valid UTF-8.
     pub fn tag_str(&self) -> Option<&str> {
         std::str::from_utf8(&self.tag).ok()
     }
@@ -65,9 +79,26 @@ impl<'a> Reader<'a> {
         self.pos += len;
         Ok(slice)
     }
+    #[allow(dead_code)]
+    fn read_cstr(&mut self) -> Result<String, CleanRoomError> {
+        let start = self.pos;
+        let tail = &self.data[start..];
+        let Some(nul) = tail.iter().position(|&b| b == 0) else {
+            return Err(CleanRoomError::UnterminatedString { offset: start });
+        };
+        let text = std::str::from_utf8(&tail[..nul]).map_err(|_| CleanRoomError::InvalidUtf8 { offset: start })?;
+        self.pos = start + nul + 1;
+        Ok(text.to_string())
+    }
+    #[allow(dead_code)]
+    fn read_utf8_len(&mut self, len: usize) -> Result<String, CleanRoomError> {
+        let start = self.pos;
+        let raw = self.read_exact(len)?;
+        std::str::from_utf8(raw).map(str::to_string).map_err(|_| CleanRoomError::InvalidUtf8 { offset: start })
+    }
 }
 
-/// Bounds-checked clean-room decoder.
+/// Bounds-checked clean-room decoder enforcing verified invariants.
 pub fn parse_bytes(data: &[u8]) -> Result<Document, CleanRoomError> {
     let mut reader = Reader::new(data);
     if !MAGIC.is_empty() {
@@ -103,6 +134,13 @@ pub fn parse_bytes(data: &[u8]) -> Result<Document, CleanRoomError> {
         chunk_count,
     };
 
+    if header.declared_total_bytes as usize != data.len() {
+        return Err(CleanRoomError::SizeMismatch {
+            expected: header.declared_total_bytes as usize,
+            actual: data.len(),
+        });
+    }
+
     let mut chunks = Vec::new();
     while reader.remaining() > 0 {
         let chunk_offset = reader.pos;
@@ -125,23 +163,41 @@ pub fn parse_bytes(data: &[u8]) -> Result<Document, CleanRoomError> {
         chunks.push(Chunk { tag, payload });
     }
 
+    if header.chunk_count as usize != chunks.len() {
+        return Err(CleanRoomError::ChunkCountMismatch {
+            expected: header.chunk_count as usize,
+            actual: chunks.len(),
+        });
+    }
+
     Ok(Document { header, chunks })
 }
 
 impl Document {
-    /// Encodes the document deterministically into bytes.
+    /// Encodes the document deterministically into bytes (updating any declared size/chunk fields).
     pub fn encode(&self) -> Vec<u8> {
+        let mut header = self.header.clone();
+        header.chunk_count = self.chunks.len() as u32;
+        let mut body = Vec::new();
+        for chunk in &self.chunks {
+            body.extend_from_slice(&chunk.tag);
+            body.extend_from_slice(&(chunk.payload.len() as u32).to_le_bytes());
+            body.extend_from_slice(&chunk.payload);
+        }
+        let header_len = Self::encode_header(&header).len();
+        header.declared_total_bytes = (header_len + body.len()) as u32;
+        let mut out = Self::encode_header(&header);
+        out.extend_from_slice(&body);
+        out
+    }
+
+    fn encode_header(header: &Header) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(MAGIC);
-        out.extend_from_slice(&self.header.version.to_le_bytes());
-        out.extend_from_slice(&self.header.flags.to_le_bytes());
-        out.extend_from_slice(&self.header.declared_total_bytes.to_le_bytes());
-        out.extend_from_slice(&self.header.chunk_count.to_le_bytes());
-        for chunk in &self.chunks {
-            out.extend_from_slice(&chunk.tag);
-            out.extend_from_slice(&(chunk.payload.len() as u32).to_le_bytes());
-            out.extend_from_slice(&chunk.payload);
-        }
+        out.extend_from_slice(&header.version.to_le_bytes());
+        out.extend_from_slice(&header.flags.to_le_bytes());
+        out.extend_from_slice(&header.declared_total_bytes.to_le_bytes());
+        out.extend_from_slice(&header.chunk_count.to_le_bytes());
         out
     }
 }
@@ -159,21 +215,24 @@ fn format_hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
-    fn sample_header() -> Header {
-        Header {
+    pub(crate) fn sample_document() -> Document {
+        let header = Header {
             version: 1u16,
             flags: 1,
             declared_total_bytes: 1,
             chunk_count: 1,
-        }
+        };
+        let doc = Document {
+            header,
+            chunks: vec![Chunk { tag: *b"META", payload: b"clean-room".to_vec() }],
+        };
+        let bytes = doc.encode();
+        parse_bytes(&bytes).expect("normalized sample document")
     }
 
     #[test]
     fn round_trips_clean_room_document() {
-        let doc = Document {
-            header: sample_header(),
-            chunks: vec![Chunk { tag: *b"META", payload: b"clean-room".to_vec() }],
-        };
+        let doc = sample_document();
         let encoded = doc.encode();
         let decoded = parse_bytes(&encoded).expect("round-trip parse");
         assert_eq!(decoded, doc);
@@ -181,22 +240,39 @@ mod tests {
 
     #[test]
     fn rejects_invalid_magic() {
-        let mut bytes = vec![0xFF; MAGIC.len() + 16];
+        let mut bytes = sample_document().encode();
         bytes[0] ^= 0x55;
         let err = parse_bytes(&bytes).unwrap_err();
         assert!(matches!(err, CleanRoomError::InvalidMagic { .. }));
     }
 
     #[test]
-    fn rejects_truncated_header() {
-        let truncated = if MAGIC.len() > 1 { &MAGIC[..1] } else { &[] };
-        if !MAGIC.is_empty() || !sample_header_encoded_empty() {
-            assert!(parse_bytes(truncated).is_err());
-        }
+    fn rejects_declared_size_mismatch() {
+        let mut bytes = sample_document().encode();
+        bytes.push(0x00);
+        let err = parse_bytes(&bytes).unwrap_err();
+        assert!(matches!(err, CleanRoomError::SizeMismatch { .. }));
     }
 
-    fn sample_header_encoded_empty() -> bool {
-        let doc = Document { header: sample_header(), chunks: Vec::new() };
-        doc.encode().is_empty()
+    #[test]
+    fn rejects_chunk_count_mismatch() {
+        let doc = sample_document();
+        let mut bytes = doc.encode();
+        let extra_tag = b"EXTR";
+        let extra_payload = b"abc";
+        bytes.extend_from_slice(extra_tag);
+        bytes.extend_from_slice(&(extra_payload.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(extra_payload);
+        assert!(parse_bytes(&bytes).is_err());
+    }
+
+    #[test]
+    fn rejects_every_truncated_prefix() {
+        let bytes = sample_document().encode();
+        let probe_limit = bytes.len().min(MAGIC.len() + 8);
+        for len in 0..probe_limit {
+            if len == 0 && bytes.is_empty() { continue; }
+            assert!(parse_bytes(&bytes[..len]).is_err(), "expected failure at prefix len {len}");
+        }
     }
 }

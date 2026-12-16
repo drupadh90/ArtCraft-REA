@@ -1,6 +1,6 @@
 //! Zero-telemetry clean-room CLI for `pulseframe-rs`.
 
-use pulseframe_rs::capabilities::{CAPABILITIES, UNRESOLVED_UNKNOWNS, ZERO_TELEMETRY};
+use pulseframe_rs::capabilities::{CAPABILITIES, QUARANTINED_UNKNOWNS, ZERO_TELEMETRY};
 use pulseframe_rs::format::parse_bytes;
 use std::fs;
 use std::env;
@@ -26,7 +26,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             for cap in CAPABILITIES {
                 println!("{} ({}) -> {:?}", cap.id, cap.name, cap.evidence_ids);
             }
-            println!("Unresolved unknowns: {}", UNRESOLVED_UNKNOWNS.len());
+            println!("Quarantined unknowns: {}", QUARANTINED_UNKNOWNS.len());
             Ok(())
         }
         "inspect" | "verify" => {

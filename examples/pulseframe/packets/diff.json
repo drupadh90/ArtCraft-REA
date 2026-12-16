@@ -4,49 +4,264 @@
   "size_delta": 28,
   "common_prefix_len": 6,
   "differing_bytes_in_overlap": 21,
+  "total_differing_bytes": 49,
   "similarity_ratio": 0.5288,
   "regions": [
     {
       "offset": 6,
       "length": 1,
+      "left_length": 1,
+      "right_length": 1,
       "left_hex": "00",
-      "right_hex": "02"
+      "right_hex": "02",
+      "scalar_candidates": [
+        {
+          "width_bytes": 1,
+          "endianness": "none",
+          "left_value": 0,
+          "right_value": 2
+        },
+        {
+          "width_bytes": 2,
+          "endianness": "little",
+          "left_value": 0,
+          "right_value": 2
+        },
+        {
+          "width_bytes": 2,
+          "endianness": "big",
+          "left_value": 0,
+          "right_value": 512
+        },
+        {
+          "width_bytes": 4,
+          "endianness": "little",
+          "left_value": 4980736,
+          "right_value": 6815746
+        },
+        {
+          "width_bytes": 4,
+          "endianness": "big",
+          "left_value": 19456,
+          "right_value": 33581056
+        },
+        {
+          "width_bytes": 8,
+          "endianness": "little",
+          "left_value": 562949958402048,
+          "right_value": 844424936947714
+        },
+        {
+          "width_bytes": 8,
+          "endianness": "big",
+          "left_value": 83562883711488,
+          "right_value": 144229537285145344
+        }
+      ]
     },
     {
       "offset": 8,
       "length": 1,
+      "left_length": 1,
+      "right_length": 1,
       "left_hex": "4c",
-      "right_hex": "68"
+      "right_hex": "68",
+      "scalar_candidates": [
+        {
+          "width_bytes": 1,
+          "endianness": "none",
+          "left_value": 76,
+          "right_value": 104
+        },
+        {
+          "width_bytes": 2,
+          "endianness": "little",
+          "left_value": 76,
+          "right_value": 104
+        },
+        {
+          "width_bytes": 2,
+          "endianness": "big",
+          "left_value": 19456,
+          "right_value": 26624
+        },
+        {
+          "width_bytes": 4,
+          "endianness": "little",
+          "left_value": 76,
+          "right_value": 104
+        },
+        {
+          "width_bytes": 4,
+          "endianness": "big",
+          "left_value": 1275068416,
+          "right_value": 1744830464
+        },
+        {
+          "width_bytes": 8,
+          "endianness": "little",
+          "left_value": 8589934668,
+          "right_value": 12884901992
+        },
+        {
+          "width_bytes": 8,
+          "endianness": "big",
+          "left_value": 5476377146916077568,
+          "right_value": 7493989779994836992
+        }
+      ]
     },
     {
       "offset": 12,
       "length": 1,
+      "left_length": 1,
+      "right_length": 1,
       "left_hex": "02",
-      "right_hex": "03"
+      "right_hex": "03",
+      "scalar_candidates": [
+        {
+          "width_bytes": 1,
+          "endianness": "none",
+          "left_value": 2,
+          "right_value": 3
+        },
+        {
+          "width_bytes": 2,
+          "endianness": "little",
+          "left_value": 2,
+          "right_value": 3
+        },
+        {
+          "width_bytes": 2,
+          "endianness": "big",
+          "left_value": 512,
+          "right_value": 768
+        },
+        {
+          "width_bytes": 4,
+          "endianness": "little",
+          "left_value": 2,
+          "right_value": 3
+        },
+        {
+          "width_bytes": 4,
+          "endianness": "big",
+          "left_value": 33554432,
+          "right_value": 50331648
+        },
+        {
+          "width_bytes": 8,
+          "endianness": "little",
+          "left_value": 4707463707523809282,
+          "right_value": 4707463707523809283
+        },
+        {
+          "width_bytes": 8,
+          "endianness": "big",
+          "left_value": 144115189372245057,
+          "right_value": 216172783410172993
+        }
+      ]
     },
     {
       "offset": 36,
       "length": 2,
+      "left_length": 2,
+      "right_length": 2,
       "left_hex": "3438",
-      "right_hex": "3936"
+      "right_hex": "3936",
+      "scalar_candidates": [
+        {
+          "width_bytes": 2,
+          "endianness": "little",
+          "left_value": 14388,
+          "right_value": 13881
+        },
+        {
+          "width_bytes": 2,
+          "endianness": "big",
+          "left_value": 13368,
+          "right_value": 14646
+        },
+        {
+          "width_bytes": 4,
+          "endianness": "little",
+          "left_value": 808466484,
+          "right_value": 808465977
+        },
+        {
+          "width_bytes": 4,
+          "endianness": "big",
+          "left_value": 876097584,
+          "right_value": 959852592
+        },
+        {
+          "width_bytes": 8,
+          "endianness": "little",
+          "left_value": 7521920880791795764,
+          "right_value": 7521920880791795257
+        },
+        {
+          "width_bytes": 8,
+          "endianness": "big",
+          "left_value": 3762810472193811304,
+          "right_value": 4122535492430029672
+        }
+      ]
     },
     {
       "offset": 52,
       "length": 5,
+      "left_length": 5,
+      "right_length": 5,
       "left_hex": "4441544110",
-      "right_hex": "53594e4304"
+      "right_hex": "53594e4304",
+      "scalar_candidates": [
+        {
+          "width_bytes": 8,
+          "endianness": "little",
+          "left_value": 69815517508,
+          "right_value": 18309077331
+        },
+        {
+          "width_bytes": 8,
+          "endianness": "big",
+          "left_value": 4918304906483335168,
+          "right_value": 6005917627812151296
+        }
+      ]
     },
     {
       "offset": 64,
       "length": 10,
+      "left_length": 10,
+      "right_length": 10,
       "left_hex": "0405060708090a0b0c0d",
       "right_hex": "44415441200000000007"
     },
     {
       "offset": 75,
       "length": 1,
+      "left_length": 1,
+      "right_length": 1,
       "left_hex": "0f",
-      "right_hex": "15"
+      "right_hex": "15",
+      "scalar_candidates": [
+        {
+          "width_bytes": 1,
+          "endianness": "none",
+          "left_value": 15,
+          "right_value": 21
+        }
+      ]
+    },
+    {
+      "offset": 76,
+      "length": 28,
+      "left_length": 0,
+      "right_length": 28,
+      "left_hex": "",
+      "right_hex": "1c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9"
     }
   ],
   "truncated_regions": false

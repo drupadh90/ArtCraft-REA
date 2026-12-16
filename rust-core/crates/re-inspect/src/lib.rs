@@ -1,10 +1,11 @@
-//! Safe, read-only byte/header inspection, schema inference, diffing, and benchmarks.
+//! Safe, read-only byte/header inspection, offset reads, pattern/chunk scanning, schema inference, diffing, and benchmarks.
 
 pub mod bench;
 pub mod diff;
 pub mod entropy;
 pub mod error;
 pub mod header;
+pub mod scanner;
 pub mod schema;
 
 use entropy::{analyze_entropy_parallel, EntropySummary};
@@ -89,7 +90,8 @@ mod tests {
     use crate::bench::benchmark_bytes;
     use crate::diff::diff_bytes;
     use crate::entropy::ContentClassification;
-    use crate::header::SafeCursor;
+    use crate::header::{read_value_at, OffsetReadKind, SafeCursor, TypedReadValue};
+    use crate::scanner::{scan_ascii_pattern, scan_chunks, scan_hex_pattern};
     use crate::schema::{infer_schema_from_slices, DetectedEndianness};
 
     fn make_sample_container(tag: &[u8; 4], payload: &[u8]) -> Vec<u8> {
@@ -112,6 +114,50 @@ mod tests {
         assert_eq!(cursor.read_u16_le().unwrap(), 0x0201);
         let err = cursor.read_u32_le().unwrap_err();
         assert!(matches!(err, InspectError::UnexpectedEof { .. }));
+    }
+
+    #[test]
+    fn safe_cursor_reads_all_scalar_and_string_encodings() {
+        let mut buf = Vec::new();
+        buf.push(0x2a);
+        buf.extend_from_slice(&0x1234u16.to_be_bytes());
+        buf.extend_from_slice(&0xdead_beef_cafe_babeu64.to_le_bytes());
+        buf.extend_from_slice(b"hello\x00");
+        buf.push(5);
+        buf.extend_from_slice(b"world");
+        buf.extend_from_slice(&4u16.to_le_bytes());
+        buf.extend_from_slice(b"rust");
+
+        let r0 = read_value_at(&buf, 0, OffsetReadKind::U8, 256).unwrap();
+        assert_eq!(r0.decoded, TypedReadValue::Integer(0x2a));
+        let r1 = read_value_at(&buf, r0.next_offset, OffsetReadKind::U16Be, 256).unwrap();
+        assert_eq!(r1.decoded, TypedReadValue::Integer(0x1234));
+        let r2 = read_value_at(&buf, r1.next_offset, OffsetReadKind::U64Le, 256).unwrap();
+        assert_eq!(r2.decoded, TypedReadValue::Integer(0xdead_beef_cafe_babe));
+        let r3 = read_value_at(&buf, r2.next_offset, OffsetReadKind::CStr, 256).unwrap();
+        assert_eq!(r3.decoded, TypedReadValue::Text("hello".to_string()));
+        let r4 = read_value_at(&buf, r3.next_offset, OffsetReadKind::LpU8, 256).unwrap();
+        assert_eq!(r4.decoded, TypedReadValue::Text("world".to_string()));
+        let r5 = read_value_at(&buf, r4.next_offset, OffsetReadKind::LpU16Le, 256).unwrap();
+        assert_eq!(r5.decoded, TypedReadValue::Text("rust".to_string()));
+    }
+
+    #[test]
+    fn scans_wildcard_patterns_and_tlv_chunks() {
+        let sample = make_sample_container(b"META", b"clean-room");
+        let hex_hits = scan_hex_pattern(&sample, "50 46 ?? 4D", 16).unwrap();
+        assert_eq!(hex_hits.hit_count, 1);
+        assert_eq!(hex_hits.hits[0].offset, 0);
+
+        let ascii_hits = scan_ascii_pattern(&sample, "META", 16).unwrap();
+        assert_eq!(ascii_hits.hit_count, 1);
+        assert_eq!(ascii_hits.hits[0].offset, 16);
+
+        let chunk_scan = scan_chunks(&sample, 16, DetectedEndianness::Little).unwrap();
+        assert!(chunk_scan.clean_eof);
+        assert_eq!(chunk_scan.chunk_count, 1);
+        assert_eq!(chunk_scan.chunks[0].tag, "META");
+        assert_eq!(chunk_scan.chunks[0].payload_len, 10);
     }
 
     #[test]
@@ -150,13 +196,24 @@ mod tests {
     }
 
     #[test]
-    fn diffs_bytes_and_benchmarks_cleanly() {
+    fn diffs_bytes_with_scalar_deltas_and_tail_extensions() {
         let a = make_sample_container(b"DATA", b"payload-one");
-        let b = make_sample_container(b"DATA", b"payload-two");
+        let mut b = make_sample_container(b"DATA", b"payload-two");
+        b[6..8].copy_from_slice(&2u16.to_le_bytes());
+
         let diff = diff_bytes(&a, &b, 16);
         assert_eq!(diff.size_delta, 0);
-        assert_eq!(diff.regions.len(), 1);
-        assert!(diff.similarity_ratio > 0.85);
+        assert_eq!(diff.regions.len(), 2);
+        assert_eq!(diff.regions[0].offset, 6);
+        assert!(diff.regions[0]
+            .scalar_candidates
+            .iter()
+            .any(|s| s.width_bytes == 2 && s.endianness == "little" && s.left_value == 0 && s.right_value == 2));
+
+        let extended = make_sample_container(b"DATA", b"payload-one-extended");
+        let tail_diff = diff_bytes(&a, &extended, 16);
+        assert!(tail_diff.size_delta > 0);
+        assert!(tail_diff.regions.iter().any(|r| r.offset == a.len()));
 
         let bench = benchmark_bytes(&a, 4);
         assert_eq!(bench.checksum_acc, 0);

@@ -2,7 +2,7 @@
 
 use thiserror::Error;
 
-/// Errors emitted by clean-room format parsing, encoding, and capability checks.
+/// Errors emitted by clean-room format parsing, encoding, state transitions, and capability checks.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum CleanRoomError {
     #[error("Unexpected end of input at offset {offset} (needed {needed} byte(s), {available} remaining)")]
@@ -25,6 +25,18 @@ pub enum CleanRoomError {
         actual: u64,
     },
 
+    #[error("Declared total size {expected} byte(s) does not match actual input size {actual} byte(s)")]
+    SizeMismatch {
+        expected: usize,
+        actual: usize,
+    },
+
+    #[error("Declared chunk count {expected} does not match parsed chunk count {actual}")]
+    ChunkCountMismatch {
+        expected: usize,
+        actual: usize,
+    },
+
     #[error("Chunk at offset {offset} declares length {declared} exceeding remaining {remaining} byte(s)")]
     ChunkOutOfBounds {
         offset: usize,
@@ -35,6 +47,22 @@ pub enum CleanRoomError {
     #[error("Invalid chunk tag at offset {offset}")]
     InvalidChunkTag {
         offset: usize,
+    },
+
+    #[error("Unterminated string at offset {offset}")]
+    UnterminatedString {
+        offset: usize,
+    },
+
+    #[error("Invalid UTF-8 string at offset {offset}")]
+    InvalidUtf8 {
+        offset: usize,
+    },
+
+    #[error("Invalid state transition from {from} on event {event}")]
+    InvalidTransition {
+        from: &'static str,
+        event: &'static str,
     },
 
     #[error("I/O failure: {0}")]

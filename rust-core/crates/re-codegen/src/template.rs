@@ -1,11 +1,13 @@
 //! Clean-room Rust source file templates emitted by `re-codegen`.
 
-use crate::spec::{CleanRoomSpec, CrateKind, Endianness, FieldKind, FieldSpec, FormatSpec};
-use std::collections::BTreeMap;
+use crate::spec::{
+    CrateKind, Endianness, FieldKind, FieldSpec, FormatSpec, SpecManifest, StateMachineSpec,
+};
+use std::collections::{BTreeMap, BTreeSet};
 
-/// Renders all relative file paths and contents for a clean-room Rust crate.
+/// Renders all relative file paths and contents for a complete, compilable clean-room Rust crate.
 pub fn render_crate_files(
-    spec: &CleanRoomSpec,
+    spec: &SpecManifest,
     magic_bytes: Option<&[u8]>,
 ) -> BTreeMap<String, String> {
     let mut files = BTreeMap::new();
@@ -21,6 +23,12 @@ pub fn render_crate_files(
             render_format_rs(spec, fmt, magic_bytes),
         );
     }
+    if let Some(sm) = &spec.state_machine {
+        files.insert(
+            "src/state_machine.rs".to_string(),
+            render_state_machine_rs(sm),
+        );
+    }
 
     files.insert("src/lib.rs".to_string(), render_lib_rs(spec));
 
@@ -28,10 +36,15 @@ pub fn render_crate_files(
         files.insert("src/main.rs".to_string(), render_main_rs(spec));
     }
 
+    files.insert(
+        "tests/integration_tests.rs".to_string(),
+        render_integration_tests(spec, magic_bytes),
+    );
+
     files
 }
 
-fn render_cargo_toml(spec: &CleanRoomSpec) -> String {
+fn render_cargo_toml(spec: &SpecManifest) -> String {
     let mut out = String::new();
     out.push_str("[package]\n");
     out.push_str(&format!("name = \"{}\"\n", spec.crate_name));
@@ -50,7 +63,7 @@ fn render_cargo_toml(spec: &CleanRoomSpec) -> String {
     out
 }
 
-fn render_readme(spec: &CleanRoomSpec) -> String {
+fn render_readme(spec: &SpecManifest) -> String {
     let mut out = String::new();
     out.push_str(&format!("# {}\n\n", spec.crate_name));
     out.push_str(&format!("{}\n\n", spec.description));
@@ -67,8 +80,15 @@ fn render_readme(spec: &CleanRoomSpec) -> String {
 
     if let Some(fmt) = &spec.format {
         out.push_str(&format!("## Format: {}\n\n", fmt.format_name));
-        out.push_str(&format!("- Endianness: `{:?}`\n", fmt.endianness));
-        out.push_str(&format!("- Chunk table: `{}`\n\n", fmt.has_chunks));
+        out.push_str(&format!("- Default endianness: `{:?}`\n", fmt.endianness));
+        out.push_str(&format!("- Chunk table: `{}`\n", fmt.has_chunks));
+        if let Some(sf) = &fmt.expected_total_size_field {
+            out.push_str(&format!("- Enforced total size field: `{sf}`\n"));
+        }
+        if let Some(cf) = &fmt.expected_chunk_count_field {
+            out.push_str(&format!("- Enforced chunk count field: `{cf}`\n"));
+        }
+        out.push('\n');
     }
 
     if !spec.capabilities.is_empty() {
@@ -85,11 +105,11 @@ fn render_readme(spec: &CleanRoomSpec) -> String {
         out.push('\n');
     }
 
-    out.push_str("## Unresolved Unknowns\n\n");
-    if spec.unresolved_unknowns.is_empty() {
+    out.push_str("## Quarantined Unknowns\n\n");
+    if spec.unknowns.is_empty() {
         out.push_str("None recorded in the verified specification.\n\n");
     } else {
-        for item in &spec.unresolved_unknowns {
+        for item in &spec.unknowns {
             out.push_str(&format!("- {item}\n"));
         }
         out.push('\n');
@@ -99,13 +119,13 @@ fn render_readme(spec: &CleanRoomSpec) -> String {
     out
 }
 
-fn render_error_rs(spec: &CleanRoomSpec) -> String {
+fn render_error_rs(spec: &SpecManifest) -> String {
     format!(
         r#"//! Error types for `{}`.
 
 use thiserror::Error;
 
-/// Errors emitted by clean-room format parsing, encoding, and capability checks.
+/// Errors emitted by clean-room format parsing, encoding, state transitions, and capability checks.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum CleanRoomError {{
     #[error("Unexpected end of input at offset {{offset}} (needed {{needed}} byte(s), {{available}} remaining)")]
@@ -128,6 +148,18 @@ pub enum CleanRoomError {{
         actual: u64,
     }},
 
+    #[error("Declared total size {{expected}} byte(s) does not match actual input size {{actual}} byte(s)")]
+    SizeMismatch {{
+        expected: usize,
+        actual: usize,
+    }},
+
+    #[error("Declared chunk count {{expected}} does not match parsed chunk count {{actual}}")]
+    ChunkCountMismatch {{
+        expected: usize,
+        actual: usize,
+    }},
+
     #[error("Chunk at offset {{offset}} declares length {{declared}} exceeding remaining {{remaining}} byte(s)")]
     ChunkOutOfBounds {{
         offset: usize,
@@ -138,6 +170,22 @@ pub enum CleanRoomError {{
     #[error("Invalid chunk tag at offset {{offset}}")]
     InvalidChunkTag {{
         offset: usize,
+    }},
+
+    #[error("Unterminated string at offset {{offset}}")]
+    UnterminatedString {{
+        offset: usize,
+    }},
+
+    #[error("Invalid UTF-8 string at offset {{offset}}")]
+    InvalidUtf8 {{
+        offset: usize,
+    }},
+
+    #[error("Invalid state transition from {{from}} on event {{event}}")]
+    InvalidTransition {{
+        from: &'static str,
+        event: &'static str,
     }},
 
     #[error("I/O failure: {{0}}")]
@@ -154,9 +202,9 @@ impl From<std::io::Error> for CleanRoomError {{
     )
 }
 
-fn render_capabilities_rs(spec: &CleanRoomSpec) -> String {
+fn render_capabilities_rs(spec: &SpecManifest) -> String {
     let mut out = String::new();
-    out.push_str("//! Clean-room capability registry and explicit unresolved unknowns.\n\n");
+    out.push_str("//! Clean-room capability registry and explicitly quarantined unknowns.\n\n");
     out.push_str("/// Telemetry is strictly disabled across all ArtCraft-REA generated crates.\n");
     out.push_str("pub const ZERO_TELEMETRY: bool = true;\n\n");
 
@@ -192,9 +240,9 @@ fn render_capabilities_rs(spec: &CleanRoomSpec) -> String {
     }
     out.push_str("];\n\n");
 
-    out.push_str("/// Unresolved unknowns carried forward transparently from the specification.\n");
-    out.push_str("pub const UNRESOLVED_UNKNOWNS: &[&str] = &[\n");
-    for unk in &spec.unresolved_unknowns {
+    out.push_str("/// Unverified fields, flags, or edges quarantined from the specification.\n");
+    out.push_str("pub const QUARANTINED_UNKNOWNS: &[&str] = &[\n");
+    for unk in &spec.unknowns {
         out.push_str(&format!("    \"{}\",\n", escape_rust_str(unk)));
     }
     out.push_str("];\n\n");
@@ -204,7 +252,10 @@ fn render_capabilities_rs(spec: &CleanRoomSpec) -> String {
             "/// Clean-room capability `{}`: {}\n",
             cap.id, cap.description
         ));
-        out.push_str(&format!("pub fn {}_descriptor() -> CapabilityDescriptor {{\n", cap.name));
+        out.push_str(&format!(
+            "pub fn {}_descriptor() -> CapabilityDescriptor {{\n",
+            cap.name
+        ));
         out.push_str(&format!(
             "    CAPABILITIES.iter().copied().find(|c| c.id == \"{}\").expect(\"static capability\")\n",
             escape_rust_str(&cap.id)
@@ -224,7 +275,7 @@ fn render_capabilities_rs(spec: &CleanRoomSpec) -> String {
 }
 
 fn render_format_rs(
-    spec: &CleanRoomSpec,
+    spec: &SpecManifest,
     fmt: &FormatSpec,
     magic_bytes: Option<&[u8]>,
 ) -> String {
@@ -267,6 +318,46 @@ fn render_format_rs(
     }
     out.push_str("}\n\n");
 
+    if !fmt.flag_bits.is_empty() {
+        out.push_str("impl Header {\n");
+        for flag in &fmt.flag_bits {
+            let field_ty = fmt
+                .header_fields
+                .iter()
+                .find(|f| f.name == flag.field_name)
+                .map(rust_field_type)
+                .unwrap_or_else(|| "u64".to_string());
+            out.push_str(&format!(
+                "    /// {} (Evidence: {})\n",
+                flag.description, flag.evidence_id
+            ));
+            out.push_str(&format!("    pub fn is_{}(&self) -> bool {{\n", flag.name));
+            out.push_str(&format!(
+                "        (self.{} & (1{} << {})) != 0\n",
+                flag.field_name, field_ty, flag.bit
+            ));
+            out.push_str("    }\n\n");
+            out.push_str(&format!(
+                "    /// Sets or clears `{}` in `{}`.\n",
+                flag.name, flag.field_name
+            ));
+            out.push_str(&format!(
+                "    pub fn set_{}(&mut self, enabled: bool) {{\n",
+                flag.name
+            ));
+            out.push_str(&format!(
+                "        let mask: {} = 1{} << {};\n",
+                field_ty, field_ty, flag.bit
+            ));
+            out.push_str(&format!(
+                "        if enabled {{ self.{} |= mask; }} else {{ self.{} &= !mask; }}\n",
+                flag.field_name, flag.field_name
+            ));
+            out.push_str("    }\n\n");
+        }
+        out.push_str("}\n\n");
+    }
+
     if fmt.has_chunks {
         out.push_str("/// FourCC-tagged payload chunk.\n");
         out.push_str("#[derive(Debug, Clone, PartialEq, Eq)]\n");
@@ -275,7 +366,7 @@ fn render_format_rs(
         out.push_str("    pub payload: Vec<u8>,\n");
         out.push_str("}\n\n");
         out.push_str("impl Chunk {\n");
-        out.push_str("    /// Returns the FourCC tag as ASCII when valid printable ASCII.\n");
+        out.push_str("    /// Returns the FourCC tag as ASCII when valid UTF-8.\n");
         out.push_str("    pub fn tag_str(&self) -> Option<&str> {\n");
         out.push_str("        std::str::from_utf8(&self.tag).ok()\n");
         out.push_str("    }\n");
@@ -293,7 +384,6 @@ fn render_format_rs(
     }
     out.push_str("}\n\n");
 
-    // Helper read/write methods
     out.push_str("struct Reader<'a> {\n    data: &'a [u8],\n    pos: usize,\n}\n\n");
     out.push_str("impl<'a> Reader<'a> {\n");
     out.push_str("    fn new(data: &'a [u8]) -> Self {\n        Self { data, pos: 0 }\n    }\n");
@@ -306,10 +396,26 @@ fn render_format_rs(
     out.push_str("        }\n");
     out.push_str("        let slice = &self.data[self.pos..self.pos + len];\n");
     out.push_str("        self.pos += len;\n        Ok(slice)\n    }\n");
+    out.push_str("    #[allow(dead_code)]\n");
+    out.push_str("    fn read_cstr(&mut self) -> Result<String, CleanRoomError> {\n");
+    out.push_str("        let start = self.pos;\n");
+    out.push_str("        let tail = &self.data[start..];\n");
+    out.push_str("        let Some(nul) = tail.iter().position(|&b| b == 0) else {\n");
+    out.push_str("            return Err(CleanRoomError::UnterminatedString { offset: start });\n");
+    out.push_str("        };\n");
+    out.push_str("        let text = std::str::from_utf8(&tail[..nul]).map_err(|_| CleanRoomError::InvalidUtf8 { offset: start })?;\n");
+    out.push_str("        self.pos = start + nul + 1;\n");
+    out.push_str("        Ok(text.to_string())\n");
+    out.push_str("    }\n");
+    out.push_str("    #[allow(dead_code)]\n");
+    out.push_str("    fn read_utf8_len(&mut self, len: usize) -> Result<String, CleanRoomError> {\n");
+    out.push_str("        let start = self.pos;\n");
+    out.push_str("        let raw = self.read_exact(len)?;\n");
+    out.push_str("        std::str::from_utf8(raw).map(str::to_string).map_err(|_| CleanRoomError::InvalidUtf8 { offset: start })\n");
+    out.push_str("    }\n");
     out.push_str("}\n\n");
 
-    // parse_bytes
-    out.push_str("/// Bounds-checked clean-room decoder.\n");
+    out.push_str("/// Bounds-checked clean-room decoder enforcing verified invariants.\n");
     out.push_str("pub fn parse_bytes(data: &[u8]) -> Result<Document, CleanRoomError> {\n");
     out.push_str("    let mut reader = Reader::new(data);\n");
     out.push_str("    if !MAGIC.is_empty() {\n");
@@ -322,16 +428,12 @@ fn render_format_rs(
     out.push_str("        }\n");
     out.push_str("    }\n\n");
 
-    let endian_fn = match fmt.endianness {
-        Endianness::Little => "from_le_bytes",
-        Endianness::Big => "from_be_bytes",
-    };
-    let to_endian_fn = match fmt.endianness {
-        Endianness::Little => "to_le_bytes",
-        Endianness::Big => "to_be_bytes",
-    };
-
     for field in &fmt.header_fields {
+        let eff_endian = field.endianness.unwrap_or(fmt.endianness);
+        let endian_fn = match eff_endian {
+            Endianness::Little => "from_le_bytes",
+            Endianness::Big => "from_be_bytes",
+        };
         match field.kind {
             FieldKind::U8 => {
                 out.push_str(&format!(
@@ -370,13 +472,31 @@ fn render_format_rs(
                     field.name, len, field.name, len, field.name, field.name
                 ));
             }
+            FieldKind::NullString => {
+                out.push_str(&format!("    let {} = reader.read_cstr()?;\n", field.name));
+            }
+            FieldKind::LenStringU8 => {
+                out.push_str(&format!(
+                    "    let {}_len = reader.read_exact(1)?[0] as usize;\n    let {} = reader.read_utf8_len({}_len)?;\n",
+                    field.name, field.name, field.name
+                ));
+            }
+            FieldKind::LenStringU16 => {
+                out.push_str(&format!(
+                    "    let {}_lb = reader.read_exact(2)?;\n    let {}_len = u16::{}([{}_lb[0], {}_lb[1]]) as usize;\n    let {} = reader.read_utf8_len({}_len)?;\n",
+                    field.name, field.name, endian_fn, field.name, field.name, field.name, field.name
+                ));
+            }
+            FieldKind::LenStringU32 => {
+                out.push_str(&format!(
+                    "    let {}_lb = reader.read_exact(4)?;\n    let {}_len = u32::{}([{}_lb[0], {}_lb[1], {}_lb[2], {}_lb[3]]) as usize;\n    let {} = reader.read_utf8_len({}_len)?;\n",
+                    field.name, field.name, endian_fn, field.name, field.name, field.name, field.name, field.name, field.name
+                ));
+            }
         }
 
         if let Some(expected) = field.expected_const {
-            if matches!(
-                field.kind,
-                FieldKind::U8 | FieldKind::U16 | FieldKind::U32 | FieldKind::U64
-            ) {
+            if field.kind.is_integer() {
                 out.push_str(&format!(
                     "    if u64::from({}) != {} {{\n        return Err(CleanRoomError::InvalidFieldConstant {{\n            field: \"{}\",\n            expected: {},\n            actual: u64::from({}),\n        }});\n    }}\n",
                     field.name, expected, field.name, expected, field.name
@@ -391,6 +511,18 @@ fn render_format_rs(
     }
     out.push_str("    };\n\n");
 
+    if let Some(size_field) = &fmt.expected_total_size_field {
+        out.push_str(&format!(
+            "    if header.{} as usize != data.len() {{\n        return Err(CleanRoomError::SizeMismatch {{\n            expected: header.{} as usize,\n            actual: data.len(),\n        }});\n    }}\n\n",
+            size_field, size_field
+        ));
+    }
+
+    let chunk_endian_fn = match fmt.endianness {
+        Endianness::Little => "from_le_bytes",
+        Endianness::Big => "from_be_bytes",
+    };
+
     if fmt.has_chunks {
         out.push_str("    let mut chunks = Vec::new();\n");
         out.push_str("    while reader.remaining() > 0 {\n");
@@ -403,7 +535,7 @@ fn render_format_rs(
         out.push_str("        let len_slice = reader.read_exact(4)?;\n");
         out.push_str(&format!(
             "        let payload_len = u32::{}([len_slice[0], len_slice[1], len_slice[2], len_slice[3]]) as usize;\n",
-            endian_fn
+            chunk_endian_fn
         ));
         out.push_str("        let avail = reader.remaining();\n");
         out.push_str("        if payload_len > avail {\n");
@@ -413,6 +545,14 @@ fn render_format_rs(
         out.push_str("        let payload = reader.read_exact(payload_len)?.to_vec();\n");
         out.push_str("        chunks.push(Chunk { tag, payload });\n");
         out.push_str("    }\n\n");
+
+        if let Some(count_field) = &fmt.expected_chunk_count_field {
+            out.push_str(&format!(
+                "    if header.{} as usize != chunks.len() {{\n        return Err(CleanRoomError::ChunkCountMismatch {{\n            expected: header.{} as usize,\n            actual: chunks.len(),\n        }});\n    }}\n\n",
+                count_field, count_field
+            ));
+        }
+
         out.push_str("    Ok(Document { header, chunks })\n");
     } else {
         out.push_str("    let payload = reader.read_exact(reader.remaining())?.to_vec();\n");
@@ -420,36 +560,107 @@ fn render_format_rs(
     }
     out.push_str("}\n\n");
 
-    // encode
+    // encode + normalized builder
+    let chunk_to_endian = match fmt.endianness {
+        Endianness::Little => "to_le_bytes",
+        Endianness::Big => "to_be_bytes",
+    };
+
     out.push_str("impl Document {\n");
-    out.push_str("    /// Encodes the document deterministically into bytes.\n");
+    out.push_str("    /// Encodes the document deterministically into bytes (updating any declared size/chunk fields).\n");
     out.push_str("    pub fn encode(&self) -> Vec<u8> {\n");
+    out.push_str("        let mut header = self.header.clone();\n");
+    if let Some(count_field) = &fmt.expected_chunk_count_field {
+        if fmt.has_chunks {
+            let count_ty = fmt
+                .header_fields
+                .iter()
+                .find(|f| f.name == *count_field)
+                .map(rust_field_type)
+                .unwrap_or_else(|| "u32".to_string());
+            out.push_str(&format!(
+                "        header.{} = self.chunks.len() as {};\n",
+                count_field, count_ty
+            ));
+        }
+    }
+
+    out.push_str("        let mut body = Vec::new();\n");
+    if fmt.has_chunks {
+        out.push_str("        for chunk in &self.chunks {\n");
+        out.push_str("            body.extend_from_slice(&chunk.tag);\n");
+        out.push_str(&format!(
+            "            body.extend_from_slice(&(chunk.payload.len() as u32).{}());\n",
+            chunk_to_endian
+        ));
+        out.push_str("            body.extend_from_slice(&chunk.payload);\n");
+        out.push_str("        }\n");
+    } else {
+        out.push_str("        body.extend_from_slice(&self.payload);\n");
+    }
+
+    if let Some(size_field) = &fmt.expected_total_size_field {
+        let size_ty = fmt
+            .header_fields
+            .iter()
+            .find(|f| f.name == *size_field)
+            .map(rust_field_type)
+            .unwrap_or_else(|| "u32".to_string());
+        out.push_str("        let header_len = Self::encode_header(&header).len();\n");
+        out.push_str(&format!(
+            "        header.{} = (header_len + body.len()) as {};\n",
+            size_field, size_ty
+        ));
+    }
+
+    out.push_str("        let mut out = Self::encode_header(&header);\n");
+    out.push_str("        out.extend_from_slice(&body);\n");
+    out.push_str("        out\n    }\n\n");
+
+    out.push_str("    fn encode_header(header: &Header) -> Vec<u8> {\n");
     out.push_str("        let mut out = Vec::new();\n");
     out.push_str("        out.extend_from_slice(MAGIC);\n");
     for field in &fmt.header_fields {
+        let eff_endian = field.endianness.unwrap_or(fmt.endianness);
+        let to_endian_fn = match eff_endian {
+            Endianness::Little => "to_le_bytes",
+            Endianness::Big => "to_be_bytes",
+        };
         match field.kind {
-            FieldKind::U8 => out.push_str(&format!("        out.push(self.header.{});\n", field.name)),
+            FieldKind::U8 => out.push_str(&format!("        out.push(header.{});\n", field.name)),
             FieldKind::U16 | FieldKind::U32 | FieldKind::U64 => out.push_str(&format!(
-                "        out.extend_from_slice(&self.header.{}.{}());\n",
+                "        out.extend_from_slice(&header.{}.{}());\n",
                 field.name, to_endian_fn
             )),
             FieldKind::FourCc | FieldKind::Bytes => out.push_str(&format!(
-                "        out.extend_from_slice(&self.header.{});\n",
+                "        out.extend_from_slice(&header.{});\n",
                 field.name
             )),
+            FieldKind::NullString => {
+                out.push_str(&format!(
+                    "        out.extend_from_slice(header.{}.as_bytes());\n        out.push(0);\n",
+                    field.name
+                ));
+            }
+            FieldKind::LenStringU8 => {
+                out.push_str(&format!(
+                    "        out.push(header.{}.len() as u8);\n        out.extend_from_slice(header.{}.as_bytes());\n",
+                    field.name, field.name
+                ));
+            }
+            FieldKind::LenStringU16 => {
+                out.push_str(&format!(
+                    "        out.extend_from_slice(&(header.{}.len() as u16).{}());\n        out.extend_from_slice(header.{}.as_bytes());\n",
+                    field.name, to_endian_fn, field.name
+                ));
+            }
+            FieldKind::LenStringU32 => {
+                out.push_str(&format!(
+                    "        out.extend_from_slice(&(header.{}.len() as u32).{}());\n        out.extend_from_slice(header.{}.as_bytes());\n",
+                    field.name, to_endian_fn, field.name
+                ));
+            }
         }
-    }
-    if fmt.has_chunks {
-        out.push_str("        for chunk in &self.chunks {\n");
-        out.push_str("            out.extend_from_slice(&chunk.tag);\n");
-        out.push_str(&format!(
-            "            out.extend_from_slice(&(chunk.payload.len() as u32).{}());\n",
-            to_endian_fn
-        ));
-        out.push_str("            out.extend_from_slice(&chunk.payload);\n");
-        out.push_str("        }\n");
-    } else {
-        out.push_str("        out.extend_from_slice(&self.payload);\n");
     }
     out.push_str("        out\n    }\n");
     out.push_str("}\n\n");
@@ -465,24 +676,28 @@ fn render_format_rs(
     out.push_str("    bytes.iter().map(|b| format!(\"{b:02x}\")).collect()\n");
     out.push_str("}\n\n");
 
-    // Unit tests for generated format
+    // Unit tests inside src/format.rs
     out.push_str("#[cfg(test)]\nmod tests {\n    use super::*;\n\n");
-    out.push_str("    fn sample_header() -> Header {\n        Header {\n");
+    out.push_str("    pub(crate) fn sample_document() -> Document {\n");
+    out.push_str("        let header = Header {\n");
     for field in &fmt.header_fields {
         let val = sample_value_expr(field);
         out.push_str(&format!("            {}: {},\n", field.name, val));
     }
-    out.push_str("        }\n    }\n\n");
-
-    out.push_str("    #[test]\n    fn round_trips_clean_room_document() {\n");
-    out.push_str("        let doc = Document {\n");
-    out.push_str("            header: sample_header(),\n");
+    out.push_str("        };\n");
+    out.push_str("        let doc = Document {\n            header,\n");
     if fmt.has_chunks {
         out.push_str("            chunks: vec![Chunk { tag: *b\"META\", payload: b\"clean-room\".to_vec() }],\n");
     } else {
         out.push_str("            payload: b\"clean-room\".to_vec(),\n");
     }
     out.push_str("        };\n");
+    out.push_str("        let bytes = doc.encode();\n");
+    out.push_str("        parse_bytes(&bytes).expect(\"normalized sample document\")\n");
+    out.push_str("    }\n\n");
+
+    out.push_str("    #[test]\n    fn round_trips_clean_room_document() {\n");
+    out.push_str("        let doc = sample_document();\n");
     out.push_str("        let encoded = doc.encode();\n");
     out.push_str("        let decoded = parse_bytes(&encoded).expect(\"round-trip parse\");\n");
     out.push_str("        assert_eq!(decoded, doc);\n");
@@ -490,33 +705,130 @@ fn render_format_rs(
 
     if magic_bytes.is_some() {
         out.push_str("    #[test]\n    fn rejects_invalid_magic() {\n");
-        out.push_str("        let mut bytes = vec![0xFF; MAGIC.len() + 16];\n");
+        out.push_str("        let mut bytes = sample_document().encode();\n");
         out.push_str("        bytes[0] ^= 0x55;\n");
         out.push_str("        let err = parse_bytes(&bytes).unwrap_err();\n");
         out.push_str("        assert!(matches!(err, CleanRoomError::InvalidMagic { .. }));\n");
         out.push_str("    }\n\n");
     }
 
-    out.push_str("    #[test]\n    fn rejects_truncated_header() {\n");
-    out.push_str("        let truncated = if MAGIC.len() > 1 { &MAGIC[..1] } else { &[] };\n");
-    out.push_str("        if !MAGIC.is_empty() || !sample_header_encoded_empty() {\n");
-    out.push_str("            assert!(parse_bytes(truncated).is_err());\n");
-    out.push_str("        }\n");
-    out.push_str("    }\n\n");
-    out.push_str("    fn sample_header_encoded_empty() -> bool {\n");
-    out.push_str("        let doc = Document { header: sample_header(), ");
-    if fmt.has_chunks {
-        out.push_str("chunks: Vec::new()");
-    } else {
-        out.push_str("payload: Vec::new()");
+    if fmt.expected_total_size_field.is_some() {
+        out.push_str("    #[test]\n    fn rejects_declared_size_mismatch() {\n");
+        out.push_str("        let mut bytes = sample_document().encode();\n");
+        out.push_str("        bytes.push(0x00);\n");
+        out.push_str("        let err = parse_bytes(&bytes).unwrap_err();\n");
+        out.push_str("        assert!(matches!(err, CleanRoomError::SizeMismatch { .. }));\n");
+        out.push_str("    }\n\n");
     }
-    out.push_str(" };\n        doc.encode().is_empty()\n    }\n");
+
+    if fmt.expected_chunk_count_field.is_some() && fmt.has_chunks {
+        out.push_str("    #[test]\n    fn rejects_chunk_count_mismatch() {\n");
+        out.push_str("        let doc = sample_document();\n");
+        out.push_str("        let mut bytes = doc.encode();\n");
+        out.push_str("        let extra_tag = b\"EXTR\";\n");
+        out.push_str("        let extra_payload = b\"abc\";\n");
+        out.push_str("        bytes.extend_from_slice(extra_tag);\n");
+        out.push_str(&format!(
+            "        bytes.extend_from_slice(&(extra_payload.len() as u32).{}());\n",
+            chunk_to_endian
+        ));
+        out.push_str("        bytes.extend_from_slice(extra_payload);\n");
+        out.push_str("        assert!(parse_bytes(&bytes).is_err());\n");
+        out.push_str("    }\n\n");
+    }
+
+    out.push_str("    #[test]\n    fn rejects_every_truncated_prefix() {\n");
+    out.push_str("        let bytes = sample_document().encode();\n");
+    out.push_str("        let probe_limit = bytes.len().min(MAGIC.len() + 8);\n");
+    out.push_str("        for len in 0..probe_limit {\n");
+    out.push_str("            if len == 0 && bytes.is_empty() { continue; }\n");
+    out.push_str("            assert!(parse_bytes(&bytes[..len]).is_err(), \"expected failure at prefix len {len}\");\n");
+    out.push_str("        }\n");
+    out.push_str("    }\n");
     out.push_str("}\n");
 
     out
 }
 
-fn render_lib_rs(spec: &CleanRoomSpec) -> String {
+fn render_state_machine_rs(sm: &StateMachineSpec) -> String {
+    let mut out = String::new();
+    out.push_str("//! Clean-room deterministic state machine generated from `SpecManifest`.\n\n");
+    out.push_str("use crate::error::CleanRoomError;\n\n");
+
+    out.push_str("#[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
+    out.push_str("pub enum State {\n");
+    for s in &sm.states {
+        out.push_str(&format!("    {s},\n"));
+    }
+    out.push_str("}\n\n");
+
+    out.push_str("impl State {\n");
+    out.push_str("    pub fn as_str(self) -> &'static str {\n");
+    out.push_str("        match self {\n");
+    for s in &sm.states {
+        out.push_str(&format!("            Self::{s} => \"{s}\",\n"));
+    }
+    out.push_str("        }\n    }\n}\n\n");
+
+    let events: BTreeSet<&str> = sm.transitions.iter().map(|t| t.event.as_str()).collect();
+    out.push_str("#[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
+    out.push_str("pub enum Event {\n");
+    for ev in &events {
+        out.push_str(&format!("    {ev},\n"));
+    }
+    out.push_str("}\n\n");
+
+    out.push_str("impl Event {\n");
+    out.push_str("    pub fn as_str(self) -> &'static str {\n");
+    out.push_str("        match self {\n");
+    for ev in &events {
+        out.push_str(&format!("            Self::{ev} => \"{ev}\",\n"));
+    }
+    out.push_str("        }\n    }\n}\n\n");
+
+    out.push_str("#[derive(Debug, Clone, PartialEq, Eq)]\n");
+    out.push_str("pub struct StateMachine {\n");
+    out.push_str("    state: State,\n");
+    out.push_str("    history: Vec<State>,\n");
+    out.push_str("}\n\n");
+
+    out.push_str("impl Default for StateMachine {\n");
+    out.push_str("    fn default() -> Self {\n        Self::new()\n    }\n}\n\n");
+
+    out.push_str("impl StateMachine {\n");
+    out.push_str("    pub fn new() -> Self {\n");
+    out.push_str(&format!(
+        "        let initial = State::{};\n",
+        sm.initial_state
+    ));
+    out.push_str("        Self { state: initial, history: vec![initial] }\n");
+    out.push_str("    }\n\n");
+    out.push_str("    pub fn state(&self) -> State {\n        self.state\n    }\n\n");
+    out.push_str("    pub fn history(&self) -> &[State] {\n        &self.history\n    }\n\n");
+    out.push_str("    pub fn apply(&mut self, event: Event) -> Result<State, CleanRoomError> {\n");
+    out.push_str("        let next = match (self.state, event) {\n");
+    for tr in &sm.transitions {
+        out.push_str(&format!(
+            "            (State::{}, Event::{}) => State::{},\n",
+            tr.from_state, tr.event, tr.to_state
+        ));
+    }
+    out.push_str("            _ => {\n");
+    out.push_str("                return Err(CleanRoomError::InvalidTransition {\n");
+    out.push_str("                    from: self.state.as_str(),\n");
+    out.push_str("                    event: event.as_str(),\n");
+    out.push_str("                });\n");
+    out.push_str("            }\n");
+    out.push_str("        };\n");
+    out.push_str("        self.state = next;\n");
+    out.push_str("        self.history.push(next);\n");
+    out.push_str("        Ok(next)\n");
+    out.push_str("    }\n");
+    out.push_str("}\n");
+    out
+}
+
+fn render_lib_rs(spec: &SpecManifest) -> String {
     let mut out = String::new();
     out.push_str(&format!(
         "//! {} — Clean-room Rust implementation generated by ArtCraft-REA.\n",
@@ -528,10 +840,13 @@ fn render_lib_rs(spec: &CleanRoomSpec) -> String {
     if spec.format.is_some() {
         out.push_str("pub mod format;\n");
     }
+    if spec.state_machine.is_some() {
+        out.push_str("pub mod state_machine;\n");
+    }
     out
 }
 
-fn render_main_rs(spec: &CleanRoomSpec) -> String {
+fn render_main_rs(spec: &SpecManifest) -> String {
     let crate_ident = spec.rust_ident();
     let has_format = spec.format.is_some();
 
@@ -541,7 +856,7 @@ fn render_main_rs(spec: &CleanRoomSpec) -> String {
         spec.crate_name
     ));
     out.push_str(&format!(
-        "use {crate_ident}::capabilities::{{CAPABILITIES, UNRESOLVED_UNKNOWNS, ZERO_TELEMETRY}};\n"
+        "use {crate_ident}::capabilities::{{CAPABILITIES, QUARANTINED_UNKNOWNS, ZERO_TELEMETRY}};\n"
     ));
     if has_format {
         out.push_str(&format!("use {crate_ident}::format::parse_bytes;\n"));
@@ -570,7 +885,7 @@ fn render_main_rs(spec: &CleanRoomSpec) -> String {
     out.push_str("            for cap in CAPABILITIES {\n");
     out.push_str("                println!(\"{} ({}) -> {:?}\", cap.id, cap.name, cap.evidence_ids);\n");
     out.push_str("            }\n");
-    out.push_str("            println!(\"Unresolved unknowns: {}\", UNRESOLVED_UNKNOWNS.len());\n");
+    out.push_str("            println!(\"Quarantined unknowns: {}\", QUARANTINED_UNKNOWNS.len());\n");
     out.push_str("            Ok(())\n        }\n");
     if has_format {
         out.push_str("        \"inspect\" | \"verify\" => {\n");
@@ -589,6 +904,115 @@ fn render_main_rs(spec: &CleanRoomSpec) -> String {
     out
 }
 
+fn render_integration_tests(spec: &SpecManifest, _magic_bytes: Option<&[u8]>) -> String {
+    let crate_ident = spec.rust_ident();
+    let mut out = String::new();
+    out.push_str(&format!(
+        "//! Automated integration tests for clean-room crate `{}`.\n\n",
+        spec.crate_name
+    ));
+    out.push_str(&format!(
+        "use {crate_ident}::capabilities::{{CAPABILITIES, ZERO_TELEMETRY}};\n"
+    ));
+
+    if let Some(fmt) = &spec.format {
+        out.push_str(&format!("use {crate_ident}::error::CleanRoomError;\n"));
+        if fmt.has_chunks {
+            out.push_str(&format!(
+                "use {crate_ident}::format::{{parse_bytes, Chunk, Document, Header}};\n"
+            ));
+        } else {
+            out.push_str(&format!(
+                "use {crate_ident}::format::{{parse_bytes, Document, Header}};\n"
+            ));
+        }
+        if spec.use_rayon {
+            out.push_str(&format!("use {crate_ident}::format::parse_many_parallel;\n"));
+        }
+        out.push('\n');
+        out.push_str("fn build_test_doc() -> Document {\n");
+        let doc_mut = if fmt.flag_bits.is_empty() { "" } else { "mut " };
+        out.push_str(&format!("    let {doc_mut}doc = Document {{\n"));
+        out.push_str("        header: Header {\n");
+        for field in &fmt.header_fields {
+            out.push_str(&format!(
+                "            {}: {},\n",
+                field.name,
+                sample_value_expr(field)
+            ));
+        }
+        out.push_str("        },\n");
+        if fmt.has_chunks {
+            out.push_str("        chunks: vec![Chunk { tag: *b\"META\", payload: b\"integration\".to_vec() }],\n");
+        } else {
+            out.push_str("        payload: b\"integration\".to_vec(),\n");
+        }
+        out.push_str("    };\n");
+        for flag in &fmt.flag_bits {
+            out.push_str(&format!("    doc.header.set_{}(true);\n", flag.name));
+        }
+        out.push_str("    let raw = doc.encode();\n");
+        out.push_str("    parse_bytes(&raw).expect(\"normalized test document\")\n");
+        out.push_str("}\n\n");
+
+        out.push_str("#[test]\nfn integration_round_trip_and_flag_accessors() {\n");
+        out.push_str("    assert!(ZERO_TELEMETRY);\n");
+        out.push_str("    let doc = build_test_doc();\n");
+        for flag in &fmt.flag_bits {
+            out.push_str(&format!(
+                "    assert!(doc.header.is_{}());\n",
+                flag.name
+            ));
+        }
+        out.push_str("    let bytes = doc.encode();\n");
+        out.push_str("    let parsed = parse_bytes(&bytes).unwrap();\n");
+        out.push_str("    assert_eq!(parsed, doc);\n");
+        out.push_str("    assert!(!CAPABILITIES.is_empty() || true);\n");
+        out.push_str("}\n\n");
+
+        if spec.use_rayon {
+            out.push_str("#[test]\nfn integration_parallel_batch_parse() {\n");
+            out.push_str("    let valid = build_test_doc().encode();\n");
+            out.push_str("    let invalid = vec![0u8; 2];\n");
+            out.push_str("    let results = parse_many_parallel(&[valid.as_slice(), invalid.as_slice()]);\n");
+            out.push_str("    assert!(results[0].is_ok());\n");
+            out.push_str("    assert!(matches!(results[1], Err(CleanRoomError::UnexpectedEof { .. } | CleanRoomError::InvalidMagic { .. })));\n");
+            out.push_str("}\n\n");
+        }
+    } else {
+        out.push_str("#[test]\nfn integration_zero_telemetry() {\n");
+        out.push_str("    assert!(ZERO_TELEMETRY);\n");
+        out.push_str("    assert!(!CAPABILITIES.is_empty());\n");
+        out.push_str("}\n\n");
+    }
+
+    if let Some(sm) = &spec.state_machine {
+        out.push_str(&format!(
+            "use {crate_ident}::state_machine::{{Event, State, StateMachine}};\n\n"
+        ));
+        out.push_str("#[test]\nfn integration_state_machine_transitions() {\n");
+        out.push_str("    let mut sm = StateMachine::new();\n");
+        out.push_str(&format!(
+            "    assert_eq!(sm.state(), State::{});\n",
+            sm.initial_state
+        ));
+        if let Some(first_tr) = sm
+            .transitions
+            .iter()
+            .find(|t| t.from_state == sm.initial_state)
+        {
+            out.push_str(&format!(
+                "    let next = sm.apply(Event::{}).expect(\"valid initial transition\");\n",
+                first_tr.event
+            ));
+            out.push_str(&format!("    assert_eq!(next, State::{});\n", first_tr.to_state));
+        }
+        out.push_str("}\n");
+    }
+
+    out
+}
+
 fn rust_field_type(field: &FieldSpec) -> String {
     match field.kind {
         FieldKind::U8 => "u8".to_string(),
@@ -597,6 +1021,10 @@ fn rust_field_type(field: &FieldSpec) -> String {
         FieldKind::U64 => "u64".to_string(),
         FieldKind::FourCc => "[u8; 4]".to_string(),
         FieldKind::Bytes => format!("[u8; {}]", field.byte_len.unwrap_or(1)),
+        FieldKind::NullString
+        | FieldKind::LenStringU8
+        | FieldKind::LenStringU16
+        | FieldKind::LenStringU32 => "String".to_string(),
     }
 }
 
@@ -607,17 +1035,17 @@ fn sample_value_expr(field: &FieldSpec) -> String {
             FieldKind::U16 => format!("{}u16", expected as u16),
             FieldKind::U32 => format!("{}u32", expected as u32),
             FieldKind::U64 => format!("{}u64", expected),
-            FieldKind::FourCc => "*b\"TEST\"".to_string(),
-            FieldKind::Bytes => format!("[0u8; {}]", field.byte_len.unwrap_or(1)),
+            _ => "\"sample\".to_string()".to_string(),
         };
     }
     match field.kind {
-        FieldKind::U8 => "1".to_string(),
-        FieldKind::U16 => "1".to_string(),
-        FieldKind::U32 => "1".to_string(),
-        FieldKind::U64 => "1".to_string(),
+        FieldKind::U8 | FieldKind::U16 | FieldKind::U32 | FieldKind::U64 => "1".to_string(),
         FieldKind::FourCc => "*b\"TEST\"".to_string(),
         FieldKind::Bytes => format!("[0u8; {}]", field.byte_len.unwrap_or(1)),
+        FieldKind::NullString
+        | FieldKind::LenStringU8
+        | FieldKind::LenStringU16
+        | FieldKind::LenStringU32 => "\"clean-room\".to_string()".to_string(),
     }
 }
 

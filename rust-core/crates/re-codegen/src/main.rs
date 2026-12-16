@@ -1,7 +1,7 @@
 //! CLI wrapper for `re-codegen`.
 
 use re_codegen::generate_crate;
-use re_codegen::spec::CleanRoomSpec;
+use re_codegen::spec::SpecManifest;
 use re_evidence::EvidenceLedger;
 use std::env;
 use std::process;
@@ -33,7 +33,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 fn print_usage() {
     println!(
         "\
-re-codegen — Clean-room Rust crate scaffolding generator
+re-codegen — Clean-room Rust crate generator from verified SpecManifest files
 
 USAGE:
   re-codegen validate-spec --spec <spec.json> [--ledger <evidence.json>]
@@ -43,7 +43,7 @@ USAGE:
 
 fn cmd_validate(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let spec_path = require_arg(args, "--spec")?;
-    let spec = CleanRoomSpec::load(spec_path)?;
+    let spec = SpecManifest::load(spec_path)?;
     let ledger = optional_arg(args, "--ledger")
         .map(EvidenceLedger::load)
         .transpose()?;
@@ -61,7 +61,7 @@ fn cmd_generate(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let out_dir = require_arg(args, "--out")?;
     let force = has_flag(args, "--force");
 
-    let spec = CleanRoomSpec::load(spec_path)?;
+    let spec = SpecManifest::load(spec_path)?;
     let ledger = optional_arg(args, "--ledger")
         .map(EvidenceLedger::load)
         .transpose()?;

@@ -2,8 +2,8 @@
   "spec_version": "1.0",
   "crate_name": "pulseframe-rs",
   "crate_kind": "library_and_cli",
-  "description": "Clean-room PulseFrame (.pfrm) container reader, encoder, and parallel batch validator",
-  "evidence_ledger_sha256": "62933b2c357368f6f8dd70a305744a006c1e8b76e0422d34cdc3e2058be8c71c",
+  "description": "Clean-room PulseFrame (.pfrm) container reader, encoder, state machine, and parallel batch validator",
+  "evidence_ledger_sha256": "d7f3045395a5a282afd0cf03c98d603ec2e070de2c23ab78e7a0bc8c51a01aff",
   "required_evidence_ids": [
     "EV-001",
     "EV-002",
@@ -20,6 +20,8 @@
     "format_name": "PulseFrame",
     "magic_ascii": "PFRM",
     "endianness": "little",
+    "expected_total_size_field": "declared_total_bytes",
+    "expected_chunk_count_field": "chunk_count",
     "header_fields": [
       {
         "name": "version",
@@ -31,7 +33,7 @@
       {
         "name": "flags",
         "kind": "u16",
-        "description": "Bitmask flags (bit 1 observed on 96 kHz stereo exports; unknown bits preserved)",
+        "description": "Bitmask flags (bit 1 proven on 96 kHz stereo differential fixture; unknown bits preserved)",
         "evidence_id": "EV-001"
       },
       {
@@ -47,13 +49,51 @@
         "evidence_id": "EV-002"
       }
     ],
-    "has_chunks": true
+    "has_chunks": true,
+    "flag_bits": [
+      {
+        "name": "stereo_96k",
+        "field_name": "flags",
+        "bit": 1,
+        "description": "Marks 96 kHz stereo container variant (verified via 1-variable differential fixture)",
+        "evidence_id": "EV-001"
+      }
+    ]
+  },
+  "state_machine": {
+    "initial_state": "Empty",
+    "states": [
+      "Empty",
+      "HeaderParsed",
+      "Verified",
+      "Exported"
+    ],
+    "transitions": [
+      {
+        "from_state": "Empty",
+        "event": "ReadHeader",
+        "to_state": "HeaderParsed",
+        "evidence_id": "EV-001"
+      },
+      {
+        "from_state": "HeaderParsed",
+        "event": "VerifyChunks",
+        "to_state": "Verified",
+        "evidence_id": "EV-002"
+      },
+      {
+        "from_state": "Verified",
+        "event": "EncodeDocument",
+        "to_state": "Exported",
+        "evidence_id": "EV-003"
+      }
+    ]
   },
   "capabilities": [
     {
       "id": "CAP-001",
       "name": "parse_pulseframe",
-      "description": "Safely parse PFRM headers and FourCC+u32 TLV chunks with bounds checking",
+      "description": "Safely parse PFRM headers, size/count invariants, and FourCC+u32 TLV chunks",
       "evidence_ids": [
         "EV-001",
         "EV-002",
@@ -65,15 +105,15 @@
       "outputs": [
         "Result<Document, CleanRoomError>"
       ],
-      "unresolved_unknowns": [
-        "Full flags bitmask semantics beyond bit 1",
+      "unknowns": [
+        "Flags bits 0 and 2..15 outside bit 1",
         "Optional trailing CRC32 chunk support"
       ]
     },
     {
       "id": "CAP-002",
       "name": "encode_pulseframe",
-      "description": "Deterministically encode PFRM headers and chunks for clean-room round-trip export",
+      "description": "Deterministically encode PFRM headers and chunks with updated length and chunk count",
       "evidence_ids": [
         "EV-001",
         "EV-002",
@@ -85,7 +125,7 @@
       "outputs": [
         "Vec<u8>"
       ],
-      "unresolved_unknowns": []
+      "unknowns": []
     },
     {
       "id": "CAP-003",
@@ -101,11 +141,11 @@
       "outputs": [
         "Vec<Result<Document, CleanRoomError>>"
       ],
-      "unresolved_unknowns": []
+      "unknowns": []
     }
   ],
-  "unresolved_unknowns": [
-    "Bit definitions inside flags field beyond bit 1 (stereo/96k marker)",
-    "Optional trailing CRC32 checksum chunk presence in extended files"
+  "unknowns": [
+    "Flags bits 0 and 2..15 outside bit 1 remain unobserved in minimal exports",
+    "Optional trailing CRC32 checksum chunk format in extended files remains unverified"
   ]
 }

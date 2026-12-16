@@ -3,7 +3,7 @@ name = "pulseframe-rs"
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-description = "Clean-room PulseFrame (.pfrm) container reader, encoder, and parallel batch validator"
+description = "Clean-room PulseFrame (.pfrm) container reader, encoder, state machine, and parallel batch validator"
 
 [dependencies]
 thiserror = "2.0"

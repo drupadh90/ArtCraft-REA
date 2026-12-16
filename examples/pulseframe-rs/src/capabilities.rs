@@ -1,4 +1,4 @@
-//! Clean-room capability registry and explicit unresolved unknowns.
+//! Clean-room capability registry and explicitly quarantined unknowns.
 
 /// Telemetry is strictly disabled across all ArtCraft-REA generated crates.
 pub const ZERO_TELEMETRY: bool = true;
@@ -17,13 +17,13 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     CapabilityDescriptor {
         id: "CAP-001",
         name: "parse_pulseframe",
-        description: "Safely parse PFRM headers and FourCC+u32 TLV chunks with bounds checking",
+        description: "Safely parse PFRM headers, size/count invariants, and FourCC+u32 TLV chunks",
         evidence_ids: &["EV-001", "EV-002", "EV-003"],
     },
     CapabilityDescriptor {
         id: "CAP-002",
         name: "encode_pulseframe",
-        description: "Deterministically encode PFRM headers and chunks for clean-room round-trip export",
+        description: "Deterministically encode PFRM headers and chunks with updated length and chunk count",
         evidence_ids: &["EV-001", "EV-002", "EV-003"],
     },
     CapabilityDescriptor {
@@ -34,18 +34,18 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     },
 ];
 
-/// Unresolved unknowns carried forward transparently from the specification.
-pub const UNRESOLVED_UNKNOWNS: &[&str] = &[
-    "Bit definitions inside flags field beyond bit 1 (stereo/96k marker)",
-    "Optional trailing CRC32 checksum chunk presence in extended files",
+/// Unverified fields, flags, or edges quarantined from the specification.
+pub const QUARANTINED_UNKNOWNS: &[&str] = &[
+    "Flags bits 0 and 2..15 outside bit 1 remain unobserved in minimal exports",
+    "Optional trailing CRC32 checksum chunk format in extended files remains unverified",
 ];
 
-/// Clean-room capability `CAP-001`: Safely parse PFRM headers and FourCC+u32 TLV chunks with bounds checking
+/// Clean-room capability `CAP-001`: Safely parse PFRM headers, size/count invariants, and FourCC+u32 TLV chunks
 pub fn parse_pulseframe_descriptor() -> CapabilityDescriptor {
     CAPABILITIES.iter().copied().find(|c| c.id == "CAP-001").expect("static capability")
 }
 
-/// Clean-room capability `CAP-002`: Deterministically encode PFRM headers and chunks for clean-room round-trip export
+/// Clean-room capability `CAP-002`: Deterministically encode PFRM headers and chunks with updated length and chunk count
 pub fn encode_pulseframe_descriptor() -> CapabilityDescriptor {
     CAPABILITIES.iter().copied().find(|c| c.id == "CAP-002").expect("static capability")
 }

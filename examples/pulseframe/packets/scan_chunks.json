@@ -1,0 +1,37 @@
+{
+  "start_offset": 16,
+  "endianness": "little",
+  "chunk_count": 3,
+  "bytes_consumed": 88,
+  "clean_eof": true,
+  "stop_reason": "reached_eof",
+  "chunks": [
+    {
+      "index": 0,
+      "header_offset": 16,
+      "tag": "META",
+      "payload_offset": 24,
+      "payload_len": 28,
+      "payload_sha256": "a6f5d871d139f1035e15416fefaf7ad0ecc04b5b48e2e52f34208ccf18ab8888",
+      "ascii_preview": "sample_rate=96000;channels=2"
+    },
+    {
+      "index": 1,
+      "header_offset": 52,
+      "tag": "SYNC",
+      "payload_offset": 60,
+      "payload_len": 4,
+      "payload_sha256": "054edec1d0211f624fed0cbca9d4f9400b0e491c43742af2c5b0abebf0c990d8",
+      "ascii_preview": "...."
+    },
+    {
+      "index": 2,
+      "header_offset": 64,
+      "tag": "DATA",
+      "payload_offset": 72,
+      "payload_len": 32,
+      "payload_sha256": "2dfd602a7a260b7a12905fd2ebd4b9acf49eed561758b9cb89cbccee389ae02d",
+      "ascii_preview": ".....#*18?FMT[bipw~............."
+    }
+  ]
+}

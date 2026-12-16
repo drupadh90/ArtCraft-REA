@@ -2,7 +2,9 @@
 
 use re_inspect::bench::benchmark_file;
 use re_inspect::diff::diff_files;
-use re_inspect::schema::infer_schema_from_files;
+use re_inspect::header::{read_value_at, OffsetReadKind};
+use re_inspect::scanner::{scan_ascii_pattern, scan_chunks, scan_hex_pattern};
+use re_inspect::schema::{infer_schema_from_files, DetectedEndianness};
 use re_inspect::{inspect_file, InspectOptions};
 use std::env;
 use std::fs;
@@ -28,6 +30,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     match subcmd {
         "inspect" => cmd_inspect(rest),
+        "read" => cmd_read(rest),
+        "scan" => cmd_scan(rest),
         "infer" => cmd_infer(rest),
         "diff" => cmd_diff(rest),
         "bench" => cmd_bench(rest),
@@ -42,6 +46,8 @@ re-inspect — Safe read-only binary & structure inspection engine
 
 USAGE:
   re-inspect inspect --input <file> [--chunk-size 4096] [--min-string 4] [--hex-bytes 64] [--out <json>]
+  re-inspect read --input <file> --offset <n> --type <u8|u16le|u16be|u32le|u32be|u64le|u64be|cstr|lp_u8|lp_u16le|lp_u16be|lp_u32le|lp_u32be|bytes:N> [--max-str 256] [--out <json>]
+  re-inspect scan --input <file> (--pattern <hex> | --ascii <text> | --chunks-from <offset> [--endian little|big]) [--max-hits 64] [--out <json>]
   re-inspect infer --inputs <file1> [<file2> ...] [--dir <directory>] [--out <json>]
   re-inspect diff --left <file1> --right <file2> [--max-regions 64] [--out <json>]
   re-inspect bench --input <file> [--iterations 10] [--out <json>]"
@@ -63,6 +69,55 @@ fn cmd_inspect(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 
     let packet = inspect_file(input, opts)?;
     write_or_print(&packet, optional_arg(args, "--out").as_deref())
+}
+
+fn cmd_read(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let input = require_arg(args, "--input")?;
+    let offset: usize = require_arg(args, "--offset")?.parse()?;
+    let kind: OffsetReadKind = require_arg(args, "--type")?.parse()?;
+    let max_str_len: usize = optional_arg(args, "--max-str")
+        .map(|s| s.parse())
+        .transpose()?
+        .unwrap_or(256);
+
+    let data = fs::read(input)?;
+    let result = read_value_at(&data, offset, kind, max_str_len)?;
+    write_or_print(&result, optional_arg(args, "--out").as_deref())
+}
+
+fn cmd_scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let input = require_arg(args, "--input")?;
+    let data = fs::read(input)?;
+    let out = optional_arg(args, "--out");
+    let max_hits = optional_arg(args, "--max-hits")
+        .map(|s| s.parse::<usize>())
+        .transpose()?
+        .unwrap_or(64);
+
+    if let Some(pattern) = optional_arg(args, "--pattern") {
+        let report = scan_hex_pattern(&data, &pattern, max_hits)?;
+        return write_or_print(&report, out.as_deref());
+    }
+    if let Some(ascii) = optional_arg(args, "--ascii") {
+        let report = scan_ascii_pattern(&data, &ascii, max_hits)?;
+        return write_or_print(&report, out.as_deref());
+    }
+    if let Some(start_str) = optional_arg(args, "--chunks-from") {
+        let start_offset: usize = start_str.parse()?;
+        let endianness = match optional_arg(args, "--endian")
+            .unwrap_or_else(|| "little".to_string())
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "little" | "le" => DetectedEndianness::Little,
+            "big" | "be" => DetectedEndianness::Big,
+            other => return Err(format!("invalid --endian '{other}'").into()),
+        };
+        let report = scan_chunks(&data, start_offset, endianness)?;
+        return write_or_print(&report, out.as_deref());
+    }
+
+    Err("provide one of --pattern <hex>, --ascii <text>, or --chunks-from <offset>".into())
 }
 
 fn cmd_infer(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {

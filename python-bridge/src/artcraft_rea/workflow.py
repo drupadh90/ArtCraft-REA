@@ -1,4 +1,4 @@
-"""Skill workflow orchestration, clean-room agent packet rendering, and smoke checks."""
+"""Skill workflow orchestration, differential/craft-to-completion loop, and agent report builders."""
 
 from __future__ import annotations
 
@@ -37,12 +37,13 @@ def init_project(
     scope_path = out_dir / "scope.md"
     if not scope_path.exists():
         scope_path.write_text(
-            f"# Clean-Room Scope: {project}\n\n"
+            f"# Clean-Room Scope & Target Contract: {project}\n\n"
             f"- **Target Domain**: `{domain}`\n"
-            f"- **Clean-Room Rule**: Use only public docs, observable exports, and black-box behavior.\n"
-            f"- **Prohibited**: Proprietary source copying, DRM/license bypass, telemetry.\n\n"
+            f"- **Clean-Room Rule**: Use only public specs, observable exports, and controlled black-box diffs.\n"
+            f"- **Prohibited**: Proprietary source copying, DRM/licensing/anti-cheat bypass, telemetry.\n\n"
+            f"## Expected Rust Deliverable\n- `library` / `cli` / `library_and_cli` crate verified by `cargo test`.\n\n"
             f"## Public References\n- _Add RFC/manual/CLI help citations here._\n\n"
-            f"## Out of Scope\n- _List excluded proprietary subsystems or codecs._\n",
+            f"## Out of Scope / Unknowns Quarantine\n- _List excluded proprietary subsystems or unverified bytes here._\n",
             encoding="utf-8",
         )
 
@@ -61,6 +62,7 @@ def add_evidence(
     source_ref: str,
     confidence: str,
     observations: list[str],
+    falsification: str | None = None,
     unknowns: list[str] | None = None,
     sha256: str | None = None,
     offset: int | None = None,
@@ -68,7 +70,7 @@ def add_evidence(
     tags: list[str] | None = None,
     paths: RepoPaths | None = None,
 ) -> dict[str, Any]:
-    """Appends a validated evidence entry via `re-evidence add`."""
+    """Appends a validated evidence entry with falsification check and quarantined unknowns."""
     args = [
         "add",
         "--ledger",
@@ -86,6 +88,8 @@ def add_evidence(
     ]
     for obs in observations:
         args.extend(["--obs", obs])
+    if falsification:
+        args.extend(["--falsification", falsification])
     for unk in unknowns or []:
         args.extend(["--unknown", unk])
     if sha256:
@@ -95,6 +99,20 @@ def add_evidence(
     for tag in tags or []:
         args.extend(["--tag", tag])
 
+    _, report = run_rust_tool_json("re-evidence", args, paths=paths)
+    return report
+
+
+def diff_ledgers(
+    left_ledger: Path,
+    right_ledger: Path,
+    out_path: Path | None = None,
+    paths: RepoPaths | None = None,
+) -> dict[str, Any]:
+    """Compares two evidence ledgers via `re-evidence diff`."""
+    args = ["diff", "--left", str(left_ledger), "--right", str(right_ledger)]
+    if out_path is not None:
+        args.extend(["--out", str(out_path)])
     _, report = run_rust_tool_json("re-evidence", args, paths=paths)
     return report
 
@@ -125,6 +143,58 @@ def inspect_artifact(
     return packet
 
 
+def read_offset(
+    input_path: Path,
+    offset: int,
+    read_type: str,
+    max_str: int = 256,
+    out_path: Path | None = None,
+    paths: RepoPaths | None = None,
+) -> dict[str, Any]:
+    """Safely reads a typed scalar or string at `offset` via Rust `re-inspect read`."""
+    args = [
+        "read",
+        "--input",
+        str(input_path),
+        "--offset",
+        str(offset),
+        "--type",
+        read_type,
+        "--max-str",
+        str(max_str),
+    ]
+    if out_path is not None:
+        args.extend(["--out", str(out_path)])
+    _, res = run_rust_tool_json("re-inspect", args, paths=paths)
+    return res
+
+
+def scan_artifact(
+    input_path: Path,
+    pattern: str | None = None,
+    ascii_text: str | None = None,
+    chunks_from: int | None = None,
+    endian: str = "little",
+    max_hits: int = 64,
+    out_path: Path | None = None,
+    paths: RepoPaths | None = None,
+) -> dict[str, Any]:
+    """Scans bytes for hex/wildcard patterns, ASCII needles, or TLV chunks via Rust `re-inspect scan`."""
+    args = ["scan", "--input", str(input_path), "--max-hits", str(max_hits)]
+    if pattern is not None:
+        args.extend(["--pattern", pattern])
+    elif ascii_text is not None:
+        args.extend(["--ascii", ascii_text])
+    elif chunks_from is not None:
+        args.extend(["--chunks-from", str(chunks_from), "--endian", endian])
+    else:
+        raise ValueError("Provide one of pattern, ascii_text, or chunks_from")
+    if out_path is not None:
+        args.extend(["--out", str(out_path)])
+    _, res = run_rust_tool_json("re-inspect", args, paths=paths)
+    return res
+
+
 def infer_schema(
     inputs: list[Path] | None = None,
     dir_path: Path | None = None,
@@ -151,7 +221,7 @@ def diff_artifacts(
     out_path: Path | None = None,
     paths: RepoPaths | None = None,
 ) -> dict[str, Any]:
-    """Runs byte-level diffing via Rust `re-inspect diff`."""
+    """Runs byte-level and scalar-delta diffing via Rust `re-inspect diff`."""
     args = [
         "diff",
         "--left",
@@ -187,7 +257,7 @@ def validate_artifacts(
     strict: bool = False,
     paths: RepoPaths | None = None,
 ) -> dict[str, Any]:
-    """Validates an evidence ledger and optional clean-room specification."""
+    """Validates an evidence ledger and optional `SpecManifest`."""
     ev_args = ["validate", "--ledger", str(ledger_path)]
     if strict:
         ev_args.append("--strict")
@@ -246,34 +316,98 @@ def generate_crate(
     return report
 
 
+def craft_crate(
+    ledger_path: Path,
+    spec_path: Path,
+    out_dir: Path,
+    force: bool = True,
+    paths: RepoPaths | None = None,
+) -> dict[str, Any]:
+    """Craft-to-Completion loop: strict validation -> codegen -> `cargo check` -> `cargo test`."""
+    repo = paths or get_repo_paths()
+    validation = validate_artifacts(ledger_path, spec_path=spec_path, strict=True, paths=repo)
+    if not validation["ok"]:
+        raise RuntimeError(
+            f"Validation gate failed before craft: {json.dumps(validation, indent=2)}"
+        )
+
+    codegen_report = generate_crate(
+        spec_path=spec_path,
+        out_dir=out_dir,
+        ledger_path=ledger_path,
+        force=force,
+        paths=repo,
+    )
+
+    cargo = find_cargo_executable()
+    env = build_rust_env()
+    manifest = str(out_dir / "Cargo.toml")
+
+    run_command([cargo, "check", "--manifest-path", manifest, "--all-targets"], cwd=repo.root, env=env)
+    test_proc = run_command([cargo, "test", "--manifest-path", manifest], cwd=repo.root, env=env)
+
+    return {
+        "crafted": True,
+        "crate_name": codegen_report["crate_name"],
+        "output_dir": str(out_dir),
+        "generated_files": codegen_report["generated_files"],
+        "validation": validation,
+        "cargo_check_ok": True,
+        "cargo_test_ok": True,
+        "cargo_test_summary": test_proc.stdout.strip(),
+    }
+
+
 def build_agent_packet(
     ledger_path: Path,
     spec_path: Path | None = None,
     inspection_paths: list[Path] | None = None,
     out_path: Path | None = None,
+    output_format: str = "markdown",
     paths: RepoPaths | None = None,
 ) -> str:
-    """Formats a clean-room Markdown prompt/packet for a Builder coding agent."""
+    """Formats a clean-room Markdown or JSON handoff report for a coding agent."""
+    validation = validate_artifacts(ledger_path, spec_path=spec_path, paths=paths)
+    ledger_data = json.loads(ledger_path.read_text(encoding="utf-8"))
+    spec_data = json.loads(spec_path.read_text(encoding="utf-8")) if spec_path else None
+    inspections = [
+        {"file": p.name, "packet": json.loads(p.read_text(encoding="utf-8"))}
+        for p in (inspection_paths or [])
+    ]
+
+    if output_format == "json":
+        payload = {
+            "gate_passed": validation["ok"],
+            "strict_ready": validation["evidence_validation"].get("strict_ready", False),
+            "validation": validation,
+            "ledger": ledger_data,
+            "spec_manifest": spec_data,
+            "inspections": inspections,
+        }
+        rendered = json.dumps(payload, indent=2) + "\n"
+        if out_path is not None:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(rendered, encoding="utf-8")
+        return rendered
+
     md_proc = run_rust_tool(
         "re-evidence",
         ["report", "--ledger", str(ledger_path), "--format", "markdown"],
         paths=paths,
     )
-    validation = validate_artifacts(ledger_path, spec_path=spec_path, paths=paths)
 
     sections = [
         "# ArtCraft-REA Clean-Room Builder Packet\n",
-        "> **Firewall Rule**: Implement ONLY from the verified specification and clean-room "
-        "evidence below. Do not inspect or copy proprietary source code, do not bypass DRM or "
-        "licensing, and keep all generated code 100% Rust with zero telemetry.\n",
+        "> **Firewall Rule**: Implement ONLY from the verified `SpecManifest` and clean-room "
+        "evidence below. Do not inspect or copy proprietary source code, do not bypass DRM/licensing, "
+        "never emit `todo!()` stubs, and keep all generated code 100% Rust with zero telemetry.\n",
         f"- **Gate Status**: `{'PASS' if validation['ok'] else 'FAIL'}`",
         f"- **Strict Readiness**: `{validation['evidence_validation'].get('strict_ready', False)}`\n",
         md_proc.stdout.strip(),
     ]
 
-    if spec_path is not None:
-        spec_data = json.loads(spec_path.read_text(encoding="utf-8"))
-        sections.append("\n## Target Rust Specification Summary\n")
+    if spec_data is not None:
+        sections.append("\n## Target Rust `SpecManifest` Summary\n")
         sections.append(f"- **Crate**: `{spec_data.get('crate_name')}` (`{spec_data.get('crate_kind')}`)")
         sections.append(f"- **Use Rayon**: `{spec_data.get('use_rayon', False)}`")
         sections.append(
@@ -284,29 +418,29 @@ def build_agent_packet(
             sections.append(
                 f"- **Format**: `{fmt.get('format_name')}` (endianness=`{fmt.get('endianness')}`, has_chunks=`{fmt.get('has_chunks')}`)"
             )
-        unknowns = spec_data.get("unresolved_unknowns", [])
+        unknowns = spec_data.get("unknowns", spec_data.get("unresolved_unknowns", []))
         if unknowns:
-            sections.append("- **Spec Unresolved Unknowns**:")
+            sections.append("- **Spec Quarantined Unknowns**:")
             for unk in unknowns:
                 sections.append(f"  - {unk}")
 
-    if inspection_paths:
+    if inspections:
         sections.append("\n## Safe Inspection Highlights\n")
-        for pkt_path in inspection_paths:
-            pkt = json.loads(pkt_path.read_text(encoding="utf-8"))
+        for item in inspections:
+            pkt = item["packet"]
             sigs = ", ".join(s["name"] for s in pkt.get("detected_signatures", [])) or "custom/unknown"
             ent = pkt.get("entropy", {})
             sections.append(
-                f"- `{pkt_path.name}`: size={pkt.get('size_bytes')}B, sha256=`{pkt.get('sha256')}`, "
+                f"- `{item['file']}`: size={pkt.get('size_bytes')}B, sha256=`{pkt.get('sha256')}`, "
                 f"signatures=`{sigs}`, classification=`{ent.get('classification')}`, "
                 f"entropy={ent.get('overall_entropy')}"
             )
 
     sections.append(
-        "\n## Builder Verification Checklist\n"
+        "\n## Builder Craft-to-Completion Checklist\n"
         "1. Preserve clear module boundaries (`error.rs`, `format.rs`, `capabilities.rs`, `lib.rs`).\n"
-        "2. Ensure `cargo test` passes with round-trip, malformed-input, and boundary unit tests.\n"
-        "3. Keep telemetry disabled (`ZERO_TELEMETRY == true`) and document unresolved unknowns.\n"
+        "2. Ensure `cargo check --all-targets` and `cargo test` pass with zero stubs (`todo!()`).\n"
+        "3. Keep telemetry disabled (`ZERO_TELEMETRY == true`) and preserve `QUARANTINED_UNKNOWNS`.\n"
     )
 
     packet_md = "\n".join(sections).rstrip() + "\n"
@@ -331,7 +465,7 @@ def _make_sample_pfrm(version: int, flags: int, chunks: list[tuple[bytes, bytes]
 
 
 def run_smoke_check(workdir: Path, paths: RepoPaths | None = None) -> dict[str, Any]:
-    """Runs an end-to-end clean-room workflow smoke check covering Rust tools + generated crate."""
+    """Runs an end-to-end clean-room workflow smoke check covering Rust tools + crafted crate."""
     repo = paths or get_repo_paths()
     build_core_binaries(repo)
 
@@ -345,11 +479,13 @@ def run_smoke_check(workdir: Path, paths: RepoPaths | None = None) -> dict[str, 
         _make_sample_pfrm(1, 0, [(b"META", b"rate=48000"), (b"DATA", b"\x01\x02\x03\x04")])
     )
     sample_b_path.write_bytes(
-        _make_sample_pfrm(1, 0, [(b"META", b"rate=96000"), (b"DATA", b"\x10\x20\x30\x40\x50\x60")])
+        _make_sample_pfrm(1, 2, [(b"META", b"rate=96000"), (b"DATA", b"\x10\x20\x30\x40\x50\x60")])
     )
 
     pkt_a_path = workdir / "inspect_a.json"
     pkt_a = inspect_artifact(sample_a_path, out_path=pkt_a_path, paths=repo)
+    version_read = read_offset(sample_a_path, offset=4, read_type="u16le", paths=repo)
+    chunk_scan = scan_artifact(sample_b_path, chunks_from=16, endian="little", paths=repo)
     infer_report = infer_schema(dir_path=fixtures_dir, out_path=workdir / "infer.json", paths=repo)
     diff_report = diff_artifacts(sample_a_path, sample_b_path, out_path=workdir / "diff.json", paths=repo)
     bench_report = bench_artifact(sample_b_path, iterations=5, paths=repo)
@@ -360,11 +496,12 @@ def run_smoke_check(workdir: Path, paths: RepoPaths | None = None) -> dict[str, 
     add_evidence(
         ledger_path=ledger_path,
         evidence_id="EV-001",
-        title="Fixed 4-byte ASCII magic 'PFRM' and version=1",
+        title="Fixed 4-byte ASCII magic 'PFRM', version=1, and u16 LE flags",
         source_type="binary_fixture",
         source_ref=f"{sample_a_path.name}#0..8",
-        confidence="confirmed",
+        confidence="high",
         observations=["Bytes 0..4 decode as ASCII 'PFRM'", "Bytes 4..6 decode as u16 LE version=1"],
+        falsification="Flip byte 0 and verify parser returns CleanRoomError::InvalidMagic",
         sha256=pkt_a["sha256"],
         offset=0,
         length=8,
@@ -374,11 +511,12 @@ def run_smoke_check(workdir: Path, paths: RepoPaths | None = None) -> dict[str, 
     add_evidence(
         ledger_path=ledger_path,
         evidence_id="EV-002",
-        title="Total byte size field at offset 8 and chunk count at offset 12",
+        title="Declared byte size field at offset 8 and chunk count at offset 12",
         source_type="differential_test",
         source_ref="re-inspect infer across sample_a.pfrm and sample_b.pfrm",
-        confidence="confirmed",
+        confidence="high",
         observations=["u32 LE at offset 8 matches file size across all samples"],
+        falsification="Append 1 byte without updating offset 8 and verify SizeMismatch",
         offset=8,
         length=8,
         tags=["header", "length"],
@@ -389,9 +527,10 @@ def run_smoke_check(workdir: Path, paths: RepoPaths | None = None) -> dict[str, 
         evidence_id="EV-003",
         title="FourCC + u32 LE TLV chunks starting at offset 16",
         source_type="differential_test",
-        source_ref="re-inspect infer TLV walk",
-        confidence="inferred",
+        source_ref="re-inspect scan --chunks-from 16",
+        confidence="medium",
         observations=["META and DATA chunks terminate cleanly at EOF"],
+        falsification="Corrupt chunk length beyond EOF and verify ChunkOutOfBounds",
         unknowns=["Optional trailer checksum chunk behavior not observed in minimal samples"],
         offset=16,
         length=8,
@@ -421,6 +560,8 @@ def run_smoke_check(workdir: Path, paths: RepoPaths | None = None) -> dict[str, 
             "format_name": "PulseFrame",
             "magic_ascii": "PFRM",
             "endianness": "little",
+            "expected_total_size_field": "declared_total_bytes",
+            "expected_chunk_count_field": "chunk_count",
             "header_fields": [
                 {
                     "name": "version",
@@ -449,42 +590,42 @@ def run_smoke_check(workdir: Path, paths: RepoPaths | None = None) -> dict[str, 
                 },
             ],
             "has_chunks": True,
+            "flag_bits": [
+                {
+                    "name": "stereo_96k",
+                    "field_name": "flags",
+                    "bit": 1,
+                    "description": "Marks 96 kHz stereo variant",
+                    "evidence_id": "EV-001",
+                }
+            ],
         },
         "capabilities": [
             {
                 "id": "CAP-001",
                 "name": "parse_pulseframe",
-                "description": "Decode PulseFrame headers and TLV chunks with bounds safety",
+                "description": "Decode PulseFrame headers and TLV chunks with strict bounds checks",
                 "evidence_ids": ["EV-001", "EV-002", "EV-003"],
                 "inputs": ["&[u8]"],
                 "outputs": ["Document"],
-                "unresolved_unknowns": ["Optional trailer checksum semantics"],
+                "unknowns": ["Optional trailer checksum semantics"],
             }
         ],
-        "unresolved_unknowns": ["Optional trailer checksum chunk semantics remain unverified"],
+        "unknowns": ["Optional trailer checksum chunk semantics remain unverified"],
     }
     spec_path.write_text(json.dumps(spec_payload, indent=2) + "\n", encoding="utf-8")
 
-    validation = validate_artifacts(ledger_path, spec_path=spec_path, strict=True, paths=repo)
-    if not validation["ok"]:
-        raise RuntimeError(f"Smoke validation failed: {json.dumps(validation, indent=2)}")
-
     generated_dir = workdir / "generated-crate"
-    codegen_report = generate_crate(
+    craft_report = craft_crate(
+        ledger_path=ledger_path,
         spec_path=spec_path,
         out_dir=generated_dir,
-        ledger_path=ledger_path,
         force=True,
         paths=repo,
     )
 
     cargo = find_cargo_executable()
     env = build_rust_env()
-    run_command(
-        [cargo, "test", "--manifest-path", str(generated_dir / "Cargo.toml")],
-        cwd=repo.root,
-        env=env,
-    )
     cli_proc = run_command(
         [
             cargo,
@@ -513,10 +654,12 @@ def run_smoke_check(workdir: Path, paths: RepoPaths | None = None) -> dict[str, 
         "smoke_passed": True,
         "workdir": str(workdir),
         "ledger_sha256": snap["ledger_sha256"],
+        "version_at_offset_4": version_read["decoded"]["value"],
+        "scanned_chunks": chunk_scan["chunk_count"],
         "inferred_prefix": infer_report["common_prefix_ascii"],
         "diff_regions": len(diff_report["regions"]),
         "bench_parallel_mb_per_sec": bench_report["parallel_mb_per_sec"],
-        "generated_crate": codegen_report["crate_name"],
+        "generated_crate": craft_report["crate_name"],
         "generated_cli_inspect_output": cli_proc.stdout.strip(),
         "agent_packet_path": str(packet_path),
     }
