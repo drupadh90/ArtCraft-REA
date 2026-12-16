@@ -1,0 +1,90 @@
+{
+  "schema_version": "1.0",
+  "project_name": "pulseframe",
+  "target_domain": "audio-container",
+  "clean_room": {
+    "clean_room_only": true,
+    "prohibited_sources_excluded": true,
+    "no_drm_bypass": true,
+    "telemetry_disabled": true
+  },
+  "entries": [
+    {
+      "evidence_id": "EV-001",
+      "title": "Magic header PFRM, version=1, and flags u16 LE",
+      "source_type": "binary_fixture",
+      "source_ref": "examples/pulseframe/fixtures/minimal.pfrm#0..8",
+      "confidence": "confirmed",
+      "observations": [
+        "Offset 0..4 contains ASCII magic 'PFRM' (5046524d)",
+        "Offset 4..6 contains u16 LE version=1",
+        "Offset 6..8 varies between 0 and 2 across black-box exports (flags)"
+      ],
+      "unresolved_unknowns": [],
+      "fixture_sha256": "3c95b2b180f56fd96341bd3b24976f71bb953ceb57018ab9f46d522a75d55d08",
+      "byte_range": {
+        "offset": 0,
+        "length": 8
+      },
+      "tags": [
+        "header",
+        "magic"
+      ]
+    },
+    {
+      "evidence_id": "EV-002",
+      "title": "Declared total file length and chunk count in header bytes 8..16",
+      "source_type": "differential_test",
+      "source_ref": "examples/pulseframe/packets/infer.json#length_hypotheses",
+      "confidence": "confirmed",
+      "observations": [
+        "Offset 8..12 u32 LE equals exact byte size (76B and 104B)",
+        "Offset 12..16 u32 LE equals TLV chunk count (2 and 3)"
+      ],
+      "unresolved_unknowns": [],
+      "fixture_sha256": "f0e007dea05d70fa223b7d8a5830ac4f0f22573a01615c5dfe0ec14918b36b40",
+      "byte_range": {
+        "offset": 8,
+        "length": 8
+      },
+      "tags": [
+        "header",
+        "length"
+      ]
+    },
+    {
+      "evidence_id": "EV-003",
+      "title": "FourCC + u32 LE TLV chunk sequence beginning at offset 16",
+      "source_type": "differential_test",
+      "source_ref": "examples/pulseframe/packets/infer.json#tlv_hypotheses",
+      "confidence": "inferred",
+      "observations": [
+        "META, SYNC, and DATA chunks parse to exact EOF in both samples",
+        "META payload stores UTF-8 key=value sample_rate/channels metadata"
+      ],
+      "unresolved_unknowns": [
+        "Bit definitions inside flags field beyond bit 1 (stereo/96k marker)",
+        "Optional trailing CRC32 checksum chunk presence in extended files"
+      ],
+      "byte_range": {
+        "offset": 16,
+        "length": 8
+      },
+      "tags": [
+        "chunks",
+        "tlv"
+      ]
+    }
+  ],
+  "limitations": [
+    {
+      "limitation_id": "LIM-001",
+      "description": "Extended trailer CRC32 and full flags bitmask semantics are unverified in minimal exports",
+      "impact": "degraded",
+      "related_evidence": [
+        "EV-003"
+      ],
+      "mitigation": "Preserve unknown flags verbatim and reject out-of-bounds or non-ASCII chunk tags"
+    }
+  ]
+}

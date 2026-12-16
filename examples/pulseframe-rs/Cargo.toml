@@ -1,0 +1,10 @@
+[package]
+name = "pulseframe-rs"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Clean-room PulseFrame (.pfrm) container reader, encoder, and parallel batch validator"
+
+[dependencies]
+thiserror = "2.0"
+rayon = "1.10"

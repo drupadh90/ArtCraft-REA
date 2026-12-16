@@ -1,0 +1,97 @@
+{
+  "sample_count": 2,
+  "min_size": 76,
+  "max_size": 104,
+  "common_prefix_len": 6,
+  "common_prefix_hex": "5046524d0100",
+  "common_prefix_ascii": "PFRM..",
+  "invariant_offsets": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    7,
+    9,
+    10,
+    11,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    38,
+    39,
+    40,
+    41,
+    42,
+    43,
+    44,
+    45,
+    46,
+    47,
+    48,
+    49,
+    50,
+    51,
+    57,
+    58,
+    59,
+    60,
+    61,
+    62,
+    63
+  ],
+  "length_hypotheses": [
+    {
+      "offset": 8,
+      "width_bytes": 4,
+      "endianness": "little",
+      "relationship": "equals_total_size",
+      "matching_samples": 2,
+      "total_samples": 2
+    }
+  ],
+  "tlv_hypotheses": [
+    {
+      "start_offset": 16,
+      "length_endianness": "little",
+      "observed_tags": [
+        "META",
+        "DATA",
+        "SYNC"
+      ],
+      "clean_eof_samples": 2,
+      "total_samples": 2
+    },
+    {
+      "start_offset": 52,
+      "length_endianness": "little",
+      "observed_tags": [
+        "DATA",
+        "SYNC"
+      ],
+      "clean_eof_samples": 2,
+      "total_samples": 2
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+# Rust build artifacts
+/rust-core/target/
+/examples/pulseframe-rs/target/
+target/
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+
+# Temporary smoke outputs
+.artcraft-smoke/

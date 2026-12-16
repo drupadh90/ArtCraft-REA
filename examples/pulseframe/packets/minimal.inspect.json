@@ -1,0 +1,165 @@
+{
+  "sha256": "3c95b2b180f56fd96341bd3b24976f71bb953ceb57018ab9f46d522a75d55d08",
+  "size_bytes": 76,
+  "hexdump_head": "5046524d010000004c000000020000004d4554411c00000073616d706c655f726174653d34383030303b6368616e6e656c733d32444154411000000000010203",
+  "detected_signatures": [],
+  "entropy": {
+    "overall_entropy": 4.945,
+    "printable_ascii_ratio": 0.5789,
+    "null_byte_ratio": 0.2105,
+    "unique_byte_values": 45,
+    "classification": "structured_binary",
+    "chunk_entropies": [
+      {
+        "chunk_index": 0,
+        "offset": 0,
+        "length": 76,
+        "entropy_bits": 4.945
+      }
+    ]
+  },
+  "candidate_header_words": [
+    {
+      "offset": 0,
+      "u16_le": 18000,
+      "u16_be": 20550,
+      "u32_le": 1297237584,
+      "u32_be": 1346785869,
+      "ascii_preview": "PFRM"
+    },
+    {
+      "offset": 2,
+      "u16_le": 19794,
+      "u16_be": 21069,
+      "u32_le": 85330,
+      "u32_be": 1380778240,
+      "ascii_preview": "RM.."
+    },
+    {
+      "offset": 4,
+      "u16_le": 1,
+      "u16_be": 256,
+      "u32_le": 1,
+      "u32_be": 16777216,
+      "ascii_preview": "...."
+    },
+    {
+      "offset": 6,
+      "u16_le": 0,
+      "u16_be": 0,
+      "u32_le": 4980736,
+      "u32_be": 19456,
+      "ascii_preview": "..L."
+    },
+    {
+      "offset": 8,
+      "u16_le": 76,
+      "u16_be": 19456,
+      "u32_le": 76,
+      "u32_be": 1275068416,
+      "ascii_preview": "L..."
+    },
+    {
+      "offset": 10,
+      "u16_le": 0,
+      "u16_be": 0,
+      "u32_le": 131072,
+      "u32_be": 512,
+      "ascii_preview": "...."
+    },
+    {
+      "offset": 12,
+      "u16_le": 2,
+      "u16_be": 512,
+      "u32_le": 2,
+      "u32_be": 33554432,
+      "ascii_preview": "...."
+    },
+    {
+      "offset": 14,
+      "u16_le": 0,
+      "u16_be": 0,
+      "u32_le": 1162674176,
+      "u32_be": 19781,
+      "ascii_preview": "..ME"
+    },
+    {
+      "offset": 16,
+      "u16_le": 17741,
+      "u16_be": 19781,
+      "u32_le": 1096041805,
+      "u32_be": 1296389185,
+      "ascii_preview": "META"
+    },
+    {
+      "offset": 18,
+      "u16_le": 16724,
+      "u16_be": 21569,
+      "u32_le": 1851732,
+      "u32_be": 1413553152,
+      "ascii_preview": "TA.."
+    },
+    {
+      "offset": 20,
+      "u16_le": 28,
+      "u16_be": 7168,
+      "u32_le": 28,
+      "u32_be": 469762048,
+      "ascii_preview": "...."
+    },
+    {
+      "offset": 22,
+      "u16_le": 0,
+      "u16_be": 0,
+      "u32_le": 1634926592,
+      "u32_be": 29537,
+      "ascii_preview": "..sa"
+    },
+    {
+      "offset": 24,
+      "u16_le": 24947,
+      "u16_be": 29537,
+      "u32_le": 1886216563,
+      "u32_be": 1935764848,
+      "ascii_preview": "samp"
+    },
+    {
+      "offset": 26,
+      "u16_le": 28781,
+      "u16_be": 28016,
+      "u32_le": 1701605485,
+      "u32_be": 1836084325,
+      "ascii_preview": "mple"
+    },
+    {
+      "offset": 28,
+      "u16_le": 25964,
+      "u16_be": 27749,
+      "u32_le": 1918854508,
+      "u32_be": 1818582898,
+      "ascii_preview": "le_r"
+    },
+    {
+      "offset": 30,
+      "u16_le": 29279,
+      "u16_be": 24434,
+      "u32_le": null,
+      "u32_be": null,
+      "ascii_preview": "_r"
+    }
+  ],
+  "ascii_strings": [
+    {
+      "offset": 0,
+      "value": "PFRM"
+    },
+    {
+      "offset": 16,
+      "value": "META"
+    },
+    {
+      "offset": 24,
+      "value": "sample_rate=48000;channels=2DATA"
+    }
+  ]
+}
