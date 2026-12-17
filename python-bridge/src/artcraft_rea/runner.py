@@ -40,8 +40,8 @@ def find_repo_root(start: Path | None = None) -> Path:
     probes = []
     if start is not None:
         probes.append(start.resolve())
-    probes.append(Path.cwd().resolve())
     probes.append(Path(__file__).resolve().parent)
+    probes.append(Path.cwd().resolve())
 
     for probe in probes:
         for directory in (probe, *probe.parents):

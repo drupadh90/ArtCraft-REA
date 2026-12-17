@@ -787,7 +787,7 @@ fn render_format_rs(
     }
 
     out.push_str(&format!(
-        "    #[allow(unused_variables, unused_assignments)]\n    let mut next_seq_pos: usize = {};\n",
+        "    #[allow(unused_variables, unused_assignments, unused_mut)]\n    let mut next_seq_pos: usize = {};\n",
         fmt.header_offset
             .unwrap_or_else(|| fmt.magic_offset + magic_bytes.map(|m| m.len()).unwrap_or(0))
     ));
@@ -908,7 +908,7 @@ fn render_format_rs(
             ));
         }
         out.push_str(&format!(
-            "    #[allow(unused_variables, unused_assignments)]\n    let mut reg_{}_seq = reader.pos;\n",
+            "    #[allow(unused_variables, unused_assignments, unused_mut)]\n    let mut reg_{}_seq = reader.pos;\n",
             region.name
         ));
         for rf in &region.fields {
@@ -982,7 +982,7 @@ fn render_format_rs(
             ));
         }
         out.push_str("        reader.seek(entry_start)?;\n");
-        out.push_str("        #[allow(unused_variables, unused_assignments)]\n        let mut entry_seq = entry_start;\n");
+        out.push_str("        #[allow(unused_variables, unused_assignments, unused_mut)]\n        let mut entry_seq = entry_start;\n");
         for tf in &table.fields {
             if let Some(rel) = tf.offset {
                 out.push_str(&format!("        reader.seek(entry_start + {rel})?;\n"));
@@ -1131,7 +1131,7 @@ fn render_format_rs(
             .header_offset
             .unwrap_or_else(|| fmt.magic_offset + magic_bytes.map(|m| m.len()).unwrap_or(0));
         out.push_str(&format!(
-            "        #[allow(unused_variables, unused_assignments)]\n        let mut seq_pos: usize = {start_seq};\n"
+            "        #[allow(unused_variables, unused_assignments, unused_mut)]\n        let mut seq_pos: usize = {start_seq};\n"
         ));
         for field in &fmt.header_fields {
             out.push_str("        {\n            let mut tmp = Vec::new();\n");
@@ -1162,7 +1162,7 @@ fn render_format_rs(
             let off_expr = resolve_count_or_offset_expr(region.offset_field.as_deref(), region.offset, 0);
             out.push_str(&format!("        let reg_{}_off = {off_expr};\n", region.name));
             out.push_str(&format!(
-                "        #[allow(unused_variables, unused_assignments)]\n        let mut reg_{}_seq = reg_{}_off;\n",
+                "        #[allow(unused_variables, unused_assignments, unused_mut)]\n        let mut reg_{}_seq = reg_{}_off;\n",
                 region.name, region.name
             ));
             if let Some(reg_magic) = resolve_opt_magic_literal(&region.magic_ascii, &region.magic_hex)
@@ -1228,7 +1228,7 @@ fn render_format_rs(
             let off_expr = resolve_count_or_offset_expr(table.offset_field.as_deref(), table.offset, 0);
             out.push_str(&format!("        let tbl_{}_off = {off_expr};\n", table.name));
             out.push_str(&format!(
-                "        #[allow(unused_variables, unused_assignments)]\n        let mut tbl_{}_seq = tbl_{}_off;\n",
+                "        #[allow(unused_variables, unused_assignments, unused_mut)]\n        let mut tbl_{}_seq = tbl_{}_off;\n",
                 table.name, table.name
             ));
             out.push_str(&format!("        for (row_idx, row) in self.{}.iter().enumerate() {{\n", table.name));
@@ -1241,7 +1241,7 @@ fn render_format_rs(
                 out.push_str("            let _ = row_idx;\n");
                 out.push_str(&format!("            let entry_start = tbl_{}_seq;\n", table.name));
             }
-            out.push_str("            let mut entry_seq = entry_start;\n");
+            out.push_str("            #[allow(unused_variables, unused_assignments, unused_mut)]\n            let mut entry_seq = entry_start;\n");
             for tf in &table.fields {
                 out.push_str("            {\n                let mut tmp = Vec::new();\n");
                 emit_encode_field(&mut out, tf, fmt.endianness, "row.", "                ", "tmp");
