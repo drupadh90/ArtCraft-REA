@@ -1,0 +1,208 @@
+{
+  "spec_version": "1.0",
+  "crate_name": "studio-blend-rs",
+  "crate_kind": "web_app",
+  "description": "Unified clean-room audio container + BPM grid studio with Loudness Guard",
+  "evidence_ledger_sha256": "806cddffe30eea753ad3a904133b64894c3b13f6f818ef845dfb70fd1bc19632",
+  "required_evidence_ids": [
+    "EV-T1-001",
+    "EV-T1-002",
+    "EV-T1-003",
+    "EV-T2-001",
+    "EV-T2-002"
+  ],
+  "clean_room": {
+    "clean_room_only": true,
+    "no_proprietary_source": true,
+    "no_drm_bypass": true,
+    "zero_telemetry": true
+  },
+  "use_rayon": true,
+  "blend_sources": [
+    {
+      "source_name": "pulseframe-rs",
+      "spec_path": "examples/pulseframe/spec.json",
+      "selected_capabilities": [
+        "parse_pulseframe",
+        "encode_pulseframe"
+      ],
+      "include_format": true,
+      "include_state_machine": true
+    },
+    {
+      "source_name": "beatgrid-rs",
+      "spec_path": "examples/beatgrid/spec.json",
+      "selected_capabilities": [
+        "snap_tempo_grid"
+      ],
+      "include_format": false,
+      "include_state_machine": false
+    }
+  ],
+  "format": {
+    "format_name": "PulseFrame",
+    "magic_ascii": "PFRM",
+    "endianness": "little",
+    "header_fields": [
+      {
+        "name": "version",
+        "kind": "u16",
+        "expected_const": 1,
+        "description": "Container format version (must equal 1)",
+        "evidence_id": "EV-T1-001"
+      },
+      {
+        "name": "flags",
+        "kind": "u16",
+        "description": "Bitmask flags (bit 1 proven on 96 kHz stereo differential fixture; unknown bits preserved)",
+        "evidence_id": "EV-T1-001"
+      },
+      {
+        "name": "declared_total_bytes",
+        "kind": "u32",
+        "description": "Declared total file length in bytes",
+        "evidence_id": "EV-T1-002"
+      },
+      {
+        "name": "chunk_count",
+        "kind": "u32",
+        "description": "Number of TLV chunks following the 16-byte header",
+        "evidence_id": "EV-T1-002"
+      }
+    ],
+    "has_chunks": true,
+    "expected_total_size_field": "declared_total_bytes",
+    "expected_chunk_count_field": "chunk_count",
+    "flag_bits": [
+      {
+        "name": "stereo_96k",
+        "field_name": "flags",
+        "bit": 1,
+        "description": "Marks 96 kHz stereo container variant (verified via 1-variable differential fixture)",
+        "evidence_id": "EV-T1-001"
+      }
+    ]
+  },
+  "state_machine": {
+    "initial_state": "Empty",
+    "states": [
+      "Empty",
+      "HeaderParsed",
+      "Verified",
+      "Exported"
+    ],
+    "transitions": [
+      {
+        "from_state": "Empty",
+        "event": "ReadHeader",
+        "to_state": "HeaderParsed",
+        "evidence_id": "EV-T1-001"
+      },
+      {
+        "from_state": "HeaderParsed",
+        "event": "VerifyChunks",
+        "to_state": "Verified",
+        "evidence_id": "EV-T1-002"
+      },
+      {
+        "from_state": "Verified",
+        "event": "EncodeDocument",
+        "to_state": "Exported",
+        "evidence_id": "EV-T1-003"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "id": "CAP-001",
+      "name": "parse_pulseframe",
+      "description": "Safely parse PFRM headers, size/count invariants, and FourCC+u32 TLV chunks",
+      "source_target": "pulseframe-rs",
+      "evidence_ids": [
+        "EV-T1-001",
+        "EV-T1-002",
+        "EV-T1-003"
+      ],
+      "inputs": [
+        "&[u8]"
+      ],
+      "outputs": [
+        "Result<Document, CleanRoomError>"
+      ],
+      "unknowns": [
+        "Flags bits 0 and 2..15 outside bit 1",
+        "Optional trailing CRC32 chunk support"
+      ]
+    },
+    {
+      "id": "CAP-002",
+      "name": "encode_pulseframe",
+      "description": "Deterministically encode PFRM headers and chunks with updated length and chunk count",
+      "source_target": "pulseframe-rs",
+      "evidence_ids": [
+        "EV-T1-001",
+        "EV-T1-002",
+        "EV-T1-003"
+      ],
+      "inputs": [
+        "&Document"
+      ],
+      "outputs": [
+        "Vec<u8>"
+      ],
+      "unknowns": []
+    },
+    {
+      "id": "CAP-BG-001",
+      "name": "snap_tempo_grid",
+      "description": "Quantize audio cue markers onto a deterministic BPM sample grid",
+      "source_target": "beatgrid",
+      "evidence_ids": [
+        "EV-T2-001"
+      ],
+      "inputs": [
+        "u64",
+        "u32",
+        "f64"
+      ],
+      "outputs": [
+        "u64"
+      ],
+      "unknowns": []
+    }
+  ],
+  "custom_features": [
+    {
+      "id": "FEAT-001",
+      "name": "loudness_guard",
+      "description": "Clamp peak amplitude safely to -1.0 dBFS before clean-room container export",
+      "route_path": "/api/feature/loudness_guard",
+      "ui_label": "Loudness Guard",
+      "handler_summary": "Applies deterministic -1.0 dBFS headroom limiter prior to export",
+      "inputs": [
+        "&str"
+      ],
+      "outputs": [
+        "CustomFeatureOutput"
+      ],
+      "acceptance_checks": [
+        "GET / renders Loudness Guard control",
+        "POST /api/feature/loudness_guard returns HTTP 200 JSON with ok=true"
+      ]
+    }
+  ],
+  "preview": {
+    "host": "127.0.0.1",
+    "port": 8787,
+    "title": "ArtCraft-REA Studio Blend Preview",
+    "ui_theme": "clean-room-dark",
+    "expected_ui_markers": [
+      "Loudness Guard"
+    ]
+  },
+  "unknowns": [
+    "[pulseframe-rs] Flags bits 0 and 2..15 outside bit 1 remain unobserved in minimal exports",
+    "[pulseframe-rs] Optional trailing CRC32 checksum chunk format in extended files remains unverified",
+    "[beatgrid-rs] Triplet swing curve interpolation beyond linear offset remains unverified"
+  ]
+}

@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 import struct
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -68,6 +74,7 @@ def add_evidence(
     offset: int | None = None,
     length: int | None = None,
     tags: list[str] | None = None,
+    source_target: str | None = None,
     paths: RepoPaths | None = None,
 ) -> dict[str, Any]:
     """Appends a validated evidence entry with falsification check and quarantined unknowns."""
@@ -86,6 +93,8 @@ def add_evidence(
         "--confidence",
         confidence,
     ]
+    if source_target:
+        args.extend(["--source-target", source_target])
     for obs in observations:
         args.extend(["--obs", obs])
     if falsification:
@@ -114,6 +123,32 @@ def diff_ledgers(
     if out_path is not None:
         args.extend(["--out", str(out_path)])
     _, report = run_rust_tool_json("re-evidence", args, paths=paths)
+    return report
+
+
+def merge_ledgers(
+    ledgers: list[Path],
+    project: str,
+    domain: str,
+    out_path: Path,
+    paths: RepoPaths | None = None,
+) -> dict[str, Any]:
+    """Merges multiple target evidence ledgers via `re-evidence merge`."""
+    args = ["merge", "--ledgers", *(str(p) for p in ledgers), "--project", project, "--domain", domain, "--out", str(out_path)]
+    _, report = run_rust_tool_json("re-evidence", args, paths=paths)
+    return report
+
+
+def audit_rust_crate(
+    crate_dir: Path,
+    out_path: Path | None = None,
+    paths: RepoPaths | None = None,
+) -> dict[str, Any]:
+    """Audits a Rust crate for `todo!()`, `unimplemented!()`, or stub panics via `re-inspect audit-crate`."""
+    args = ["audit-crate", "--dir", str(crate_dir)]
+    if out_path is not None:
+        args.extend(["--out", str(out_path)])
+    _, report = run_rust_tool_json("re-inspect", args, paths=paths, allow_exit_codes=(0, 2))
     return report
 
 
@@ -316,20 +351,279 @@ def generate_crate(
     return report
 
 
+def blend_specs_cli(
+    name: str,
+    kind: str,
+    description: str,
+    sources: list[str],
+    out_spec: Path,
+    ledgers: list[Path] | None = None,
+    merged_ledger_out: Path | None = None,
+    custom_features_file: Path | None = None,
+    inline_custom_features: list[str] | None = None,
+    preview_title: str | None = None,
+    preview_port: int | None = None,
+    preview_markers: list[str] | None = None,
+    paths: RepoPaths | None = None,
+) -> dict[str, Any]:
+    """Blends 1+ clean-room targets and/or custom feature specs into a unified `SpecManifest`."""
+    args = [
+        "blend",
+        "--name",
+        name,
+        "--kind",
+        kind,
+        "--description",
+        description,
+        "--out",
+        str(out_spec),
+    ]
+    for src in sources:
+        args.extend(["--source", src])
+    for led in ledgers or []:
+        args.extend(["--ledger", str(led)])
+    if merged_ledger_out is not None:
+        args.extend(["--merged-ledger", str(merged_ledger_out)])
+
+    temp_custom_file: Path | None = None
+    try:
+        features_payload: list[dict[str, Any]] = []
+        if custom_features_file is not None:
+            loaded = json.loads(custom_features_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                features_payload.extend(loaded)
+            else:
+                features_payload.append(loaded)
+
+        for idx, raw in enumerate(inline_custom_features or [], start=1):
+            if ":" in raw:
+                feat_name, feat_desc = raw.split(":", 1)
+            else:
+                feat_name, feat_desc = raw, f"Custom feature {raw}"
+            feat_name = feat_name.strip()
+            features_payload.append(
+                {
+                    "id": f"FEAT-CUSTOM-{idx:03d}",
+                    "name": feat_name,
+                    "description": feat_desc.strip(),
+                    "ui_label": feat_name.replace("_", " ").title(),
+                    "handler_summary": feat_desc.strip(),
+                    "inputs": ["&str"],
+                    "outputs": ["CustomFeatureOutput"],
+                    "acceptance_checks": [f"POST /api/feature/{feat_name} returns 200 OK"],
+                }
+            )
+
+        if features_payload:
+            tmp = tempfile.NamedTemporaryFile(
+                mode="w", suffix=".json", delete=False, encoding="utf-8"
+            )
+            json.dump(features_payload, tmp, indent=2)
+            tmp.close()
+            temp_custom_file = Path(tmp.name)
+            args.extend(["--custom-features", str(temp_custom_file)])
+
+        if preview_title:
+            args.extend(["--preview-title", preview_title])
+        if preview_port is not None:
+            args.extend(["--preview-port", str(preview_port)])
+        for marker in preview_markers or []:
+            args.extend(["--preview-marker", marker])
+
+        _, blended = run_rust_tool_json("re-codegen", args, paths=paths)
+        return blended
+    finally:
+        if temp_custom_file is not None and temp_custom_file.exists():
+            temp_custom_file.unlink()
+
+
+def _http_call(url: str, method: str = "GET", body: bytes | None = None) -> tuple[int, str]:
+    req = urllib.request.Request(url, data=body, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=3.0) as resp:
+            return resp.status, resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as err:
+        return err.code, err.read().decode("utf-8", errors="replace")
+
+
+def preview_verify_crate(
+    crate_dir: Path,
+    port: int = 8787,
+    expected_markers: list[str] | None = None,
+    inspect_hex: str | None = None,
+    state_events: list[str] | None = None,
+    timeout_sec: float = 20.0,
+    paths: RepoPaths | None = None,
+) -> dict[str, Any]:
+    """Self-verification gate: stub audit -> cargo check/test -> live `localhost` HTTP preview verification."""
+    repo = paths or get_repo_paths()
+    crate_dir = crate_dir.resolve()
+    manifest = str(crate_dir / "Cargo.toml")
+
+    audit = audit_rust_crate(crate_dir, paths=repo)
+    if not audit["clean"]:
+        raise RuntimeError(
+            f"Self-verification failed stub audit: {json.dumps(audit['findings'], indent=2)}"
+        )
+
+    cargo = find_cargo_executable()
+    env = build_rust_env()
+    run_command([cargo, "check", "--manifest-path", manifest, "--all-targets"], cwd=repo.root, env=env)
+    test_proc = run_command([cargo, "test", "--manifest-path", manifest], cwd=repo.root, env=env)
+
+    cmd = [cargo, "run", "--quiet", "--manifest-path", manifest, "--", "serve", "--port", str(port)]
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(crate_dir),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+    resolved_port = port
+    deadline = time.monotonic() + timeout_sec
+    health_data: dict[str, Any] | None = None
+    diagnostics: list[str] = []
+
+    try:
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                stderr_out = proc.stderr.read() if proc.stderr else ""
+                stdout_out = proc.stdout.read() if proc.stdout else ""
+                raise RuntimeError(
+                    f"localhost preview server exited early (code {proc.returncode}): {stderr_out or stdout_out}"
+                )
+
+            if resolved_port == 0 and proc.stdout is not None:
+                line = proc.stdout.readline()
+                match = re.search(r"http://(?:localhost|127\.0\.0\.1):(\d+)", line)
+                if match:
+                    resolved_port = int(match.group(1))
+
+            if resolved_port > 0:
+                try:
+                    status, body = _http_call(f"http://127.0.0.1:{resolved_port}/health")
+                    if status == 200:
+                        health_data = json.loads(body)
+                        break
+                except Exception:
+                    pass
+            time.sleep(0.1)
+
+        if health_data is None:
+            raise RuntimeError(f"Timed out waiting for localhost preview on port {resolved_port}")
+
+        localhost_url = f"http://localhost:{resolved_port}"
+        loopback_url = f"http://127.0.0.1:{resolved_port}"
+
+        status_html, html_body = _http_call(f"{loopback_url}/")
+        if status_html != 200 or "<!doctype html>" not in html_body.lower():
+            raise RuntimeError(f"GET / failed visual HTML check (status={status_html})")
+
+        for unrendered in ("__PORT__", "__ZERO_TELEMETRY__", "__CAPS__", "__FEATS__", "__UNKS__"):
+            if unrendered in html_body:
+                raise RuntimeError(f"Unrendered UI placeholder found in HTML: {unrendered}")
+
+        for marker in expected_markers or []:
+            if marker not in html_body:
+                raise RuntimeError(f"Expected UI marker '{marker}' missing from localhost HTML")
+
+        status_man, manifest_body = _http_call(f"{loopback_url}/api/manifest")
+        if status_man != 200:
+            raise RuntimeError(f"GET /api/manifest failed (status={status_man})")
+        manifest_json = json.loads(manifest_body)
+
+        feature_checks: list[dict[str, Any]] = []
+        for feat in manifest_json.get("custom_features", []):
+            feat_name = feat["name"]
+            f_status, f_body = _http_call(
+                f"{loopback_url}/api/feature/{feat_name}",
+                method="POST",
+                body=b"self-verify",
+            )
+            f_json = json.loads(f_body)
+            if f_status != 200 or not f_json.get("ok"):
+                raise RuntimeError(f"POST /api/feature/{feat_name} failed: {f_body}")
+            feature_checks.append({"feature": feat_name, "status": f_status, "ok": True})
+
+        inspect_result: dict[str, Any] | None = None
+        if inspect_hex is not None:
+            i_status, i_body = _http_call(
+                f"{loopback_url}/api/inspect",
+                method="POST",
+                body=json.dumps({"hex": inspect_hex}).encode("utf-8"),
+            )
+            inspect_result = json.loads(i_body)
+            if i_status != 200 or not inspect_result.get("ok"):
+                raise RuntimeError(f"POST /api/inspect failed: {i_body}")
+
+        state_checks: list[dict[str, Any]] = []
+        for ev in state_events or []:
+            s_status, s_body = _http_call(
+                f"{loopback_url}/api/state/{ev}",
+                method="POST",
+                body=b"",
+            )
+            s_json = json.loads(s_body)
+            if s_status != 200 or not s_json.get("ok"):
+                raise RuntimeError(f"POST /api/state/{ev} failed: {s_body}")
+            state_checks.append({"event": ev, "state": s_json.get("state")})
+
+        diagnostics.append(f"GET /health -> 200 OK (zero_telemetry={health_data.get('zero_telemetry')})")
+        diagnostics.append(f"GET / -> 200 OK ({len(html_body)} bytes HTML)")
+        diagnostics.append(f"GET /api/manifest -> 200 OK ({len(feature_checks)} custom feature routes verified)")
+
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+
+    stderr_remaining = proc.stderr.read() if proc.stderr else ""
+    if "panicked at" in stderr_remaining:
+        raise RuntimeError(f"Runtime panic captured in localhost server stderr:\n{stderr_remaining}")
+
+    return {
+        "verified": True,
+        "crate_dir": str(crate_dir),
+        "localhost_url": f"http://localhost:{resolved_port}",
+        "loopback_url": f"http://127.0.0.1:{resolved_port}",
+        "start_command": f"cargo run --manifest-path {crate_dir / 'Cargo.toml'} -- serve --port {port or 8787}",
+        "stop_command": "Ctrl+C (SIGINT)",
+        "stub_audit_clean": audit["clean"],
+        "files_audited": audit["files_scanned"],
+        "cargo_test_ok": True,
+        "health": health_data,
+        "feature_checks": feature_checks,
+        "inspect_check": inspect_result,
+        "state_checks": state_checks,
+        "diagnostics": diagnostics,
+        "cargo_test_summary": test_proc.stdout.strip(),
+    }
+
+
 def craft_crate(
-    ledger_path: Path,
+    ledger_path: Path | None,
     spec_path: Path,
     out_dir: Path,
     force: bool = True,
+    verify_preview: bool = False,
+    preview_port: int | None = None,
     paths: RepoPaths | None = None,
 ) -> dict[str, Any]:
-    """Craft-to-Completion loop: strict validation -> codegen -> `cargo check` -> `cargo test`."""
+    """Craft-to-Completion loop: strict validation -> codegen -> audit -> cargo check/test -> localhost preview."""
     repo = paths or get_repo_paths()
-    validation = validate_artifacts(ledger_path, spec_path=spec_path, strict=True, paths=repo)
-    if not validation["ok"]:
-        raise RuntimeError(
-            f"Validation gate failed before craft: {json.dumps(validation, indent=2)}"
-        )
+    validation: dict[str, Any] | None = None
+    if ledger_path is not None:
+        validation = validate_artifacts(ledger_path, spec_path=spec_path, strict=True, paths=repo)
+        if not validation["ok"]:
+            raise RuntimeError(
+                f"Validation gate failed before craft: {json.dumps(validation, indent=2)}"
+            )
 
     codegen_report = generate_crate(
         spec_path=spec_path,
@@ -339,6 +633,10 @@ def craft_crate(
         paths=repo,
     )
 
+    audit = audit_rust_crate(out_dir, paths=repo)
+    if not audit["clean"]:
+        raise RuntimeError(f"Generated crate failed stub audit: {json.dumps(audit, indent=2)}")
+
     cargo = find_cargo_executable()
     env = build_rust_env()
     manifest = str(out_dir / "Cargo.toml")
@@ -346,14 +644,30 @@ def craft_crate(
     run_command([cargo, "check", "--manifest-path", manifest, "--all-targets"], cwd=repo.root, env=env)
     test_proc = run_command([cargo, "test", "--manifest-path", manifest], cwd=repo.root, env=env)
 
+    spec_data = json.loads(spec_path.read_text(encoding="utf-8"))
+    has_preview = spec_data.get("preview") is not None or spec_data.get("crate_kind") == "web_app"
+    preview_report: dict[str, Any] | None = None
+    if verify_preview and has_preview:
+        spec_preview = spec_data.get("preview") or {}
+        target_port = preview_port if preview_port is not None else int(spec_preview.get("port", 8787))
+        markers = list(spec_preview.get("expected_ui_markers", []))
+        preview_report = preview_verify_crate(
+            crate_dir=out_dir,
+            port=target_port,
+            expected_markers=markers,
+            paths=repo,
+        )
+
     return {
         "crafted": True,
         "crate_name": codegen_report["crate_name"],
         "output_dir": str(out_dir),
         "generated_files": codegen_report["generated_files"],
-        "validation": validation,
+        "validation": validation or codegen_report["validation"],
+        "stub_audit_clean": audit["clean"],
         "cargo_check_ok": True,
         "cargo_test_ok": True,
+        "localhost_preview": preview_report,
         "cargo_test_summary": test_proc.stdout.strip(),
     }
 

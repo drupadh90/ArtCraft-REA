@@ -1,5 +1,6 @@
 //! Safe, read-only byte/header inspection, offset reads, pattern/chunk scanning, schema inference, diffing, and benchmarks.
 
+pub mod audit;
 pub mod bench;
 pub mod diff;
 pub mod entropy;
@@ -218,5 +219,37 @@ mod tests {
         let bench = benchmark_bytes(&a, 4);
         assert_eq!(bench.checksum_acc, 0);
         assert_eq!(bench.total_bytes_scanned, a.len() * 4);
+    }
+
+    #[test]
+    fn audits_rust_crate_for_todo_and_unimplemented_stubs() {
+        use crate::audit::audit_rust_crate;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("artcraft-audit-{nanos}"));
+        let src = root.join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            src.join("clean.rs"),
+            "pub fn ok() -> &'static str { \"no todo!() inside strings\" }\n",
+        )
+        .unwrap();
+        let clean_report = audit_rust_crate(&root).unwrap();
+        assert!(clean_report.clean);
+
+        fs::write(
+            src.join("stub.rs"),
+            "pub fn incomplete() -> u32 {\n    todo!(\"finish me\")\n}\n",
+        )
+        .unwrap();
+        let dirty_report = audit_rust_crate(&root).unwrap();
+        assert!(!dirty_report.clean);
+        assert_eq!(dirty_report.findings[0].kind, "todo_macro");
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

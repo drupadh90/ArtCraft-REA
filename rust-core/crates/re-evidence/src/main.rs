@@ -1,8 +1,8 @@
 //! CLI wrapper for `re-evidence`.
 
 use re_evidence::{
-    ByteRange, ConfidenceLevel, EvidenceEntry, EvidenceError, EvidenceLedger, ImpactLevel,
-    LimitationEntry, SourceType,
+    merge_ledgers, ByteRange, ConfidenceLevel, EvidenceEntry, EvidenceError, EvidenceLedger,
+    ImpactLevel, LimitationEntry, SourceType,
 };
 use std::env;
 use std::fs;
@@ -32,6 +32,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "validate" => cmd_validate(rest),
         "snapshot" => cmd_snapshot(rest),
         "diff" => cmd_diff(rest),
+        "merge" => cmd_merge(rest),
         "report" => cmd_report(rest),
         other => Err(format!("unknown subcommand '{other}'. Run with --help").into()),
     }
@@ -45,8 +46,8 @@ re-evidence — Clean-room evidence ledger, falsification gate, diff, & snapshot
 USAGE:
   re-evidence init --project <name> --domain <domain> --out <ledger.json>
   re-evidence add --ledger <ledger.json> --id <EV-001> --title <text>
-                  --source-type <public_spec|black_box_output|binary_fixture|protocol_capture|differential_test>
-                  --source-ref <text> --confidence <high|medium|low|unverified>
+                  --source-type <public_spec|black_box_output|binary_fixture|protocol_capture|differential_test|custom_feature>
+                  --source-ref <text> [--source-target <name>] --confidence <high|medium|low|unverified>
                   --obs <text> [--obs <text>...] [--falsification <text>]
                   [--unknown <text>...] [--sha256 <hex>]
                   [--offset <u64> --length <u64>] [--tag <tag>...]
@@ -56,6 +57,7 @@ USAGE:
   re-evidence validate --ledger <ledger.json> [--strict]
   re-evidence snapshot --ledger <ledger.json> --out <snapshot.json>
   re-evidence diff --left <old_ledger.json> --right <new_ledger.json> [--out <diff.json>]
+  re-evidence merge --ledgers <a.json> [<b.json> ...] --project <name> --domain <domain> --out <merged.json>
   re-evidence report --ledger <ledger.json> [--format markdown|json]"
     );
 }
@@ -76,6 +78,7 @@ fn cmd_add(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let title = require_arg(args, "--title")?;
     let source_type: SourceType = require_arg(args, "--source-type")?.parse()?;
     let source_ref = require_arg(args, "--source-ref")?;
+    let source_target = optional_arg(args, "--source-target");
     let confidence: ConfidenceLevel = require_arg(args, "--confidence")?.parse()?;
     let observations = collect_args(args, "--obs");
     if observations.is_empty() {
@@ -101,6 +104,7 @@ fn cmd_add(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         title,
         source_type,
         source_ref,
+        source_target,
         confidence,
         observations,
         falsification_check,
@@ -201,6 +205,33 @@ fn cmd_diff(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn cmd_merge(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let ledger_paths = collect_multi_after(args, "--ledgers");
+    if ledger_paths.is_empty() {
+        return Err("provide --ledgers <path1> [<path2> ...]".into());
+    }
+    let project = require_arg(args, "--project")?;
+    let domain = require_arg(args, "--domain")?;
+    let out = require_arg(args, "--out")?;
+
+    let loaded: Vec<(String, EvidenceLedger)> = ledger_paths
+        .iter()
+        .map(|p| {
+            let l = EvidenceLedger::load(p)?;
+            Ok((l.project_name.clone(), l))
+        })
+        .collect::<Result<Vec<_>, EvidenceError>>()?;
+
+    let refs: Vec<(&str, &EvidenceLedger)> = loaded
+        .iter()
+        .map(|(name, ledger)| (name.as_str(), ledger))
+        .collect();
+    let merged = merge_ledgers(&refs, project, domain)?;
+    merged.ledger.save(&out)?;
+    println!("{}", serde_json::to_string_pretty(&merged)?);
+    Ok(())
+}
+
 fn cmd_report(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let ledger_path = require_arg(args, "--ledger")?;
     let format = optional_arg(args, "--format").unwrap_or_else(|| "markdown".to_string());
@@ -243,4 +274,21 @@ fn collect_args(args: &[String], flag: &str) -> Vec<String> {
         }
     }
     values
+}
+
+fn collect_multi_after(args: &[String], flag: &str) -> Vec<String> {
+    let mut collected = Vec::new();
+    let mut idx = 0usize;
+    while idx < args.len() {
+        if args[idx] == flag {
+            idx += 1;
+            while idx < args.len() && !args[idx].starts_with("--") {
+                collected.push(args[idx].clone());
+                idx += 1;
+            }
+        } else {
+            idx += 1;
+        }
+    }
+    collected
 }

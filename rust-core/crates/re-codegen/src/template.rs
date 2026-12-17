@@ -1,5 +1,6 @@
 //! Clean-room Rust source file templates emitted by `re-codegen`.
 
+use crate::preview_template::{render_custom_features_rs, render_server_rs};
 use crate::spec::{
     CrateKind, Endianness, FieldKind, FieldSpec, FormatSpec, SpecManifest, StateMachineSpec,
 };
@@ -16,6 +17,10 @@ pub fn render_crate_files(
     files.insert("README.md".to_string(), render_readme(spec));
     files.insert("src/error.rs".to_string(), render_error_rs(spec));
     files.insert("src/capabilities.rs".to_string(), render_capabilities_rs(spec));
+    files.insert(
+        "src/custom_features.rs".to_string(),
+        render_custom_features_rs(spec),
+    );
 
     if let Some(fmt) = &spec.format {
         files.insert(
@@ -29,10 +34,17 @@ pub fn render_crate_files(
             render_state_machine_rs(sm),
         );
     }
+    if let Some(preview) = spec.effective_preview() {
+        files.insert("src/server.rs".to_string(), render_server_rs(spec, &preview));
+    }
 
     files.insert("src/lib.rs".to_string(), render_lib_rs(spec));
 
-    if matches!(spec.crate_kind, CrateKind::Cli | CrateKind::LibraryAndCli) {
+    if matches!(
+        spec.crate_kind,
+        CrateKind::Cli | CrateKind::LibraryAndCli | CrateKind::WebApp
+    ) || spec.has_localhost_preview()
+    {
         files.insert("src/main.rs".to_string(), render_main_rs(spec));
     }
 
@@ -103,6 +115,39 @@ fn render_readme(spec: &SpecManifest) -> String {
             ));
         }
         out.push('\n');
+    }
+
+    if !spec.blend_sources.is_empty() {
+        out.push_str("## Blended Sources\n\n");
+        for src in &spec.blend_sources {
+            let caps = if src.selected_capabilities.is_empty() {
+                "all".to_string()
+            } else {
+                src.selected_capabilities.join(", ")
+            };
+            out.push_str(&format!("- `{}` (capabilities: `{caps}`)\n", src.source_name));
+        }
+        out.push('\n');
+    }
+
+    if !spec.custom_features.is_empty() {
+        out.push_str("## Custom Features\n\n");
+        for feat in &spec.custom_features {
+            out.push_str(&format!("- `{}` (`{}`): {}\n", feat.id, feat.name, feat.description));
+        }
+        out.push('\n');
+    }
+
+    if let Some(preview) = spec.effective_preview() {
+        out.push_str("## Localhost Preview\n\n");
+        out.push_str(&format!(
+            "- URL: `http://localhost:{}` (`http://127.0.0.1:{}`)\n",
+            preview.port, preview.port
+        ));
+        out.push_str(&format!(
+            "- Start: `cargo run -- serve --port {}`\n- Stop: `Ctrl+C`\n\n",
+            preview.port
+        ));
     }
 
     out.push_str("## Quarantined Unknowns\n\n");
@@ -836,6 +881,7 @@ fn render_lib_rs(spec: &SpecManifest) -> String {
     ));
     out.push_str("//! Strictly clean-room: zero proprietary source code, zero telemetry.\n\n");
     out.push_str("pub mod capabilities;\n");
+    out.push_str("pub mod custom_features;\n");
     out.push_str("pub mod error;\n");
     if spec.format.is_some() {
         out.push_str("pub mod format;\n");
@@ -843,12 +889,16 @@ fn render_lib_rs(spec: &SpecManifest) -> String {
     if spec.state_machine.is_some() {
         out.push_str("pub mod state_machine;\n");
     }
+    if spec.has_localhost_preview() {
+        out.push_str("pub mod server;\n");
+    }
     out
 }
 
 fn render_main_rs(spec: &SpecManifest) -> String {
     let crate_ident = spec.rust_ident();
     let has_format = spec.format.is_some();
+    let has_preview = spec.has_localhost_preview();
 
     let mut out = String::new();
     out.push_str(&format!(
@@ -858,9 +908,17 @@ fn render_main_rs(spec: &SpecManifest) -> String {
     out.push_str(&format!(
         "use {crate_ident}::capabilities::{{CAPABILITIES, QUARANTINED_UNKNOWNS, ZERO_TELEMETRY}};\n"
     ));
+    out.push_str(&format!(
+        "use {crate_ident}::custom_features::{{execute_custom_feature, CUSTOM_FEATURES}};\n"
+    ));
     if has_format {
         out.push_str(&format!("use {crate_ident}::format::parse_bytes;\n"));
         out.push_str("use std::fs;\n");
+    }
+    if has_preview {
+        out.push_str(&format!(
+            "use {crate_ident}::server::{{serve_blocking, ServerConfig}};\n"
+        ));
     }
     out.push_str("use std::env;\nuse std::process;\n\n");
 
@@ -874,11 +932,18 @@ fn render_main_rs(spec: &SpecManifest) -> String {
     out.push_str("    let args: Vec<String> = env::args().skip(1).collect();\n");
     out.push_str("    if args.is_empty() || args[0] == \"--help\" || args[0] == \"-h\" {\n");
     out.push_str("        println!(\"{} — Clean-room CLI (zero_telemetry={})\", env!(\"CARGO_PKG_NAME\"), ZERO_TELEMETRY);\n");
+    let mut cmds = vec!["capabilities", "custom-features", "run-feature <name> [input]"];
     if has_format {
-        out.push_str("        println!(\"USAGE: {} [inspect <file> | verify <file> | capabilities]\", env!(\"CARGO_PKG_NAME\"));\n");
-    } else {
-        out.push_str("        println!(\"USAGE: {} [capabilities]\", env!(\"CARGO_PKG_NAME\"));\n");
+        cmds.insert(0, "verify <file>");
+        cmds.insert(0, "inspect <file>");
     }
+    if has_preview {
+        cmds.push("serve [--port <u16>]");
+    }
+    out.push_str(&format!(
+        "        println!(\"USAGE: {{}} [{}]\", env!(\"CARGO_PKG_NAME\"));\n",
+        cmds.join(" | ")
+    ));
     out.push_str("        return Ok(());\n    }\n\n");
     out.push_str("    match args[0].as_str() {\n");
     out.push_str("        \"capabilities\" => {\n");
@@ -887,6 +952,27 @@ fn render_main_rs(spec: &SpecManifest) -> String {
     out.push_str("            }\n");
     out.push_str("            println!(\"Quarantined unknowns: {}\", QUARANTINED_UNKNOWNS.len());\n");
     out.push_str("            Ok(())\n        }\n");
+    out.push_str("        \"custom-features\" => {\n");
+    out.push_str("            for feat in CUSTOM_FEATURES {\n");
+    out.push_str("                println!(\"{} ({}) -> {}\", feat.id, feat.name, feat.description);\n");
+    out.push_str("            }\n");
+    out.push_str("            Ok(())\n        }\n");
+    out.push_str("        \"run-feature\" => {\n");
+    out.push_str("            let name = args.get(1).ok_or(\"missing <name> argument\")?;\n");
+    out.push_str("            let input = args.get(2).map(String::as_str).unwrap_or(\"\");\n");
+    out.push_str("            let res = execute_custom_feature(name, input).ok_or_else(|| format!(\"unknown custom feature '{name}'\"))?;\n");
+    out.push_str("            println!(\"{} ({}): status={} summary={} input={}\", res.id, res.name, res.status, res.summary, res.input_echo);\n");
+    out.push_str("            Ok(())\n        }\n");
+    if has_preview {
+        out.push_str("        \"serve\" => {\n");
+        out.push_str("            let mut config = ServerConfig::default();\n");
+        out.push_str("            if let Some(pos) = args.iter().position(|a| a == \"--port\") {\n");
+        out.push_str("                let raw = args.get(pos + 1).ok_or(\"missing port after --port\")?;\n");
+        out.push_str("                config.port = raw.parse()?;\n");
+        out.push_str("            }\n");
+        out.push_str("            serve_blocking(config)?;\n");
+        out.push_str("            Ok(())\n        }\n");
+    }
     if has_format {
         out.push_str("        \"inspect\" | \"verify\" => {\n");
         out.push_str("            let path = args.get(1).ok_or(\"missing <file> argument\")?;\n");
@@ -1007,6 +1093,70 @@ fn render_integration_tests(spec: &SpecManifest, _magic_bytes: Option<&[u8]>) ->
             ));
             out.push_str(&format!("    assert_eq!(next, State::{});\n", first_tr.to_state));
         }
+        out.push_str("}\n\n");
+    }
+
+    out.push_str(&format!(
+        "use {crate_ident}::custom_features::{{execute_custom_feature, CUSTOM_FEATURES}};\n\n"
+    ));
+    out.push_str("#[test]\nfn integration_custom_features_and_provenance() {\n");
+    out.push_str("    assert!(execute_custom_feature(\"__unknown__\", \"\").is_none());\n");
+    out.push_str(&format!(
+        "    assert_eq!(CUSTOM_FEATURES.len(), {});\n",
+        spec.custom_features.len()
+    ));
+    for feat in &spec.custom_features {
+        out.push_str(&format!(
+            "    let out = execute_custom_feature(\"{}\", \"test-payload\").expect(\"custom feature\");\n",
+            escape_rust_str(&feat.name)
+        ));
+        out.push_str("    assert_eq!(out.status, \"executed\");\n");
+    }
+    out.push_str("}\n");
+
+    if let Some(preview) = spec.effective_preview() {
+        out.push_str(&format!(
+            "\nuse {crate_ident}::server::{{start_server, ServerConfig}};\n"
+        ));
+        out.push_str("use std::io::{Read, Write};\n");
+        out.push_str("use std::net::TcpStream;\n\n");
+        out.push_str("fn http_request(port: u16, method: &str, path: &str, body: &str) -> String {\n");
+        out.push_str("    let mut stream = TcpStream::connect(format!(\"127.0.0.1:{port}\")).expect(\"connect localhost\");\n");
+        out.push_str("    let req = format!(\"{method} {path} HTTP/1.1\\r\\nHost: localhost:{port}\\r\\nContent-Length: {}\\r\\nConnection: close\\r\\n\\r\\n{body}\", body.len());\n");
+        out.push_str("    stream.write_all(req.as_bytes()).unwrap();\n");
+        out.push_str("    let mut resp = String::new();\n");
+        out.push_str("    stream.read_to_string(&mut resp).unwrap();\n");
+        out.push_str("    resp\n}\n\n");
+        out.push_str("#[test]\nfn integration_localhost_preview_responds_cleanly() {\n");
+        out.push_str("    let server = start_server(ServerConfig { host: \"127.0.0.1\".to_string(), port: 0 }).expect(\"bind localhost\");\n");
+        out.push_str("    let port = server.port();\n");
+        out.push_str("    let health = http_request(port, \"GET\", \"/health\", \"\");\n");
+        out.push_str("    assert!(health.starts_with(\"HTTP/1.1 200 OK\"));\n");
+        out.push_str("    assert!(health.contains(\"\\\"status\\\":\\\"ok\\\"\"));\n");
+        out.push_str("    assert!(health.contains(\"\\\"zero_telemetry\\\":true\"));\n");
+        out.push_str("    let html = http_request(port, \"GET\", \"/\", \"\");\n");
+        out.push_str("    assert!(html.starts_with(\"HTTP/1.1 200 OK\"));\n");
+        out.push_str(&format!(
+            "    assert!(html.contains(\"{}\"));\n",
+            escape_rust_str(&spec.crate_name)
+        ));
+        for marker in &preview.expected_ui_markers {
+            out.push_str(&format!(
+                "    assert!(html.contains(\"{}\"));\n",
+                escape_rust_str(marker)
+            ));
+        }
+        out.push_str("    let manifest = http_request(port, \"GET\", \"/api/manifest\", \"\");\n");
+        out.push_str("    assert!(manifest.starts_with(\"HTTP/1.1 200 OK\"));\n");
+        for feat in &spec.custom_features {
+            out.push_str(&format!(
+                "    let feat_resp = http_request(port, \"POST\", \"/api/feature/{}\", \"smoke\");\n",
+                escape_rust_str(&feat.name)
+            ));
+            out.push_str("    assert!(feat_resp.starts_with(\"HTTP/1.1 200 OK\"));\n");
+            out.push_str("    assert!(feat_resp.contains(\"\\\"ok\\\":true\"));\n");
+        }
+        out.push_str("    server.stop();\n");
         out.push_str("}\n");
     }
 

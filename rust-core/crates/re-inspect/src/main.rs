@@ -1,5 +1,6 @@
 //! CLI wrapper for `re-inspect`.
 
+use re_inspect::audit::audit_rust_crate;
 use re_inspect::bench::benchmark_file;
 use re_inspect::diff::diff_files;
 use re_inspect::header::{read_value_at, OffsetReadKind};
@@ -35,6 +36,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "infer" => cmd_infer(rest),
         "diff" => cmd_diff(rest),
         "bench" => cmd_bench(rest),
+        "audit-crate" => cmd_audit_crate(rest),
         other => Err(format!("unknown subcommand '{other}'. Run with --help").into()),
     }
 }
@@ -50,7 +52,8 @@ USAGE:
   re-inspect scan --input <file> (--pattern <hex> | --ascii <text> | --chunks-from <offset> [--endian little|big]) [--max-hits 64] [--out <json>]
   re-inspect infer --inputs <file1> [<file2> ...] [--dir <directory>] [--out <json>]
   re-inspect diff --left <file1> --right <file2> [--max-regions 64] [--out <json>]
-  re-inspect bench --input <file> [--iterations 10] [--out <json>]"
+  re-inspect bench --input <file> [--iterations 10] [--out <json>]
+  re-inspect audit-crate --dir <crate_dir> [--out <json>]"
     );
 }
 
@@ -165,6 +168,16 @@ fn cmd_bench(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 
     let report = benchmark_file(input, iterations)?;
     write_or_print(&report, optional_arg(args, "--out").as_deref())
+}
+
+fn cmd_audit_crate(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = require_arg(args, "--dir")?;
+    let report = audit_rust_crate(dir)?;
+    write_or_print(&report, optional_arg(args, "--out").as_deref())?;
+    if !report.clean {
+        process::exit(2);
+    }
+    Ok(())
 }
 
 fn write_or_print<T: serde::Serialize>(

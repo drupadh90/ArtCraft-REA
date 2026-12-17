@@ -1,0 +1,143 @@
+{
+  "schema_version": "1.0",
+  "project_name": "studio-blend-rs",
+  "target_domain": "blended-clean-room",
+  "clean_room": {
+    "clean_room_only": true,
+    "prohibited_sources_excluded": true,
+    "no_drm_bypass": true,
+    "telemetry_disabled": true
+  },
+  "entries": [
+    {
+      "evidence_id": "EV-T1-001",
+      "title": "Magic header PFRM, u16 LE version=1, and u16 LE flags bit 1",
+      "source_type": "differential_test",
+      "source_ref": "examples/pulseframe/packets/diff_flags.json#0..8",
+      "source_target": "pulseframe-rs",
+      "confidence": "high",
+      "observations": [
+        "Offset 0..4 = ASCII 'PFRM' across all 3 fixtures",
+        "Offset 4..6 = u16 LE version=1",
+        "1-variable diff (minimal vs minimal_flags_bit1) isolates offset 6..8 u16 LE 0 -> 2 (bit 1)"
+      ],
+      "falsification_check": "Flip byte 0 for InvalidMagic or flip bit 1 at offset 6 and assert is_stereo_96k()",
+      "unknowns": [],
+      "fixture_sha256": "3c95b2b180f56fd96341bd3b24976f71bb953ceb57018ab9f46d522a75d55d08",
+      "byte_range": {
+        "offset": 0,
+        "length": 8
+      },
+      "tags": [
+        "differential",
+        "header",
+        "magic"
+      ]
+    },
+    {
+      "evidence_id": "EV-T1-002",
+      "title": "Declared total file length (offset 8) and chunk count (offset 12)",
+      "source_type": "differential_test",
+      "source_ref": "examples/pulseframe/packets/infer.json#length_hypotheses",
+      "source_target": "pulseframe-rs",
+      "confidence": "high",
+      "observations": [
+        "Offset 8..12 u32 LE equals exact file byte size (76B and 104B)",
+        "Offset 12..16 u32 LE equals exact TLV chunk count (2 and 3)"
+      ],
+      "falsification_check": "Append 1 byte without updating offset 8 -> SizeMismatch; omit a chunk count -> ChunkCountMismatch",
+      "unknowns": [],
+      "fixture_sha256": "f0e007dea05d70fa223b7d8a5830ac4f0f22573a01615c5dfe0ec14918b36b40",
+      "byte_range": {
+        "offset": 8,
+        "length": 8
+      },
+      "tags": [
+        "header",
+        "length"
+      ]
+    },
+    {
+      "evidence_id": "EV-T1-003",
+      "title": "FourCC + u32 LE TLV chunk table starting at offset 16",
+      "source_type": "differential_test",
+      "source_ref": "examples/pulseframe/packets/scan_chunks.json",
+      "source_target": "pulseframe-rs",
+      "confidence": "medium",
+      "observations": [
+        "re-inspect scan walks META, SYNC, and DATA chunks cleanly to EOF (clean_eof=true)",
+        "META payload stores UTF-8 key=value sample_rate/channels metadata"
+      ],
+      "falsification_check": "Extend chunk payload length past remaining bytes and assert ChunkOutOfBounds",
+      "unknowns": [
+        "Flags bits 0 and 2..15 outside bit 1 remain unobserved in minimal exports",
+        "Optional trailing CRC32 checksum chunk format in extended files remains unverified"
+      ],
+      "byte_range": {
+        "offset": 16,
+        "length": 8
+      },
+      "tags": [
+        "chunks",
+        "tlv"
+      ]
+    },
+    {
+      "evidence_id": "EV-T2-001",
+      "title": "Public BPM quantization and cue-marker alignment behavior",
+      "source_type": "public_spec",
+      "source_ref": "examples/beatgrid/README.md#tempo-spec",
+      "source_target": "beatgrid",
+      "confidence": "high",
+      "observations": [
+        "Beat grid divides sample timeline into uniform intervals of (60 / bpm) * sample_rate frames",
+        "Cue markers snap deterministically to nearest grid tick"
+      ],
+      "falsification_check": "Verify cue marker at 24001 frames @ 120 BPM 48kHz snaps to 24000 frames",
+      "unknowns": [],
+      "tags": [
+        "grid",
+        "tempo"
+      ]
+    },
+    {
+      "evidence_id": "EV-T2-002",
+      "title": "Swing offset quantization rule",
+      "source_type": "black_box_output",
+      "source_ref": "examples/beatgrid/README.md#swing-notes",
+      "source_target": "beatgrid",
+      "confidence": "medium",
+      "observations": [
+        "Off-beat 16th subdivisions shift forward by percentage swing parameter"
+      ],
+      "falsification_check": "With swing=0%, off-beat positions remain strictly equidistant",
+      "unknowns": [
+        "Triplet swing curve interpolation beyond linear offset remains unverified"
+      ],
+      "tags": [
+        "swing"
+      ]
+    }
+  ],
+  "limitations": [
+    {
+      "limitation_id": "LIM-T1-001",
+      "description": "Extended trailer CRC32 and flags bits outside bit 1 are unverified in minimal exports",
+      "impact": "degraded",
+      "related_evidence": [
+        "EV-T1-003"
+      ],
+      "mitigation": "Quarantine unknown flag bits verbatim and enforce strict size/chunk-count/bounds validation"
+    },
+    {
+      "limitation_id": "LIM-T2-001",
+      "description": "Variable tempo-map ramps within a single project are not yet modeled",
+      "impact": "degraded",
+      "related_evidence": [
+        "EV-T2-002"
+      ],
+      "mitigation": "Treat single-BPM grid quantization as canonical until tempo-map curves are verified"
+    }
+  ],
+  "unknowns": []
+}

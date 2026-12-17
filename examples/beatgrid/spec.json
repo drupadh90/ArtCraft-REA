@@ -1,0 +1,59 @@
+{
+  "spec_version": "1.0",
+  "crate_name": "beatgrid-rs",
+  "crate_kind": "library",
+  "description": "Clean-room tempo grid quantization and cue-marker alignment target (Target B for multi-product blend)",
+  "required_evidence_ids": [
+    "EV-001",
+    "EV-002"
+  ],
+  "clean_room": {
+    "clean_room_only": true,
+    "no_proprietary_source": true,
+    "no_drm_bypass": true,
+    "zero_telemetry": true
+  },
+  "use_rayon": false,
+  "capabilities": [
+    {
+      "id": "CAP-BG-001",
+      "name": "snap_tempo_grid",
+      "description": "Quantize audio cue markers onto a deterministic BPM sample grid",
+      "source_target": "beatgrid",
+      "evidence_ids": [
+        "EV-001"
+      ],
+      "inputs": [
+        "u64",
+        "u32",
+        "f64"
+      ],
+      "outputs": [
+        "u64"
+      ],
+      "unknowns": []
+    },
+    {
+      "id": "CAP-BG-002",
+      "name": "apply_linear_swing",
+      "description": "Apply deterministic linear swing offset to off-beat subdivisions",
+      "source_target": "beatgrid",
+      "evidence_ids": [
+        "EV-002"
+      ],
+      "inputs": [
+        "u64",
+        "f64"
+      ],
+      "outputs": [
+        "u64"
+      ],
+      "unknowns": [
+        "Non-linear triplet swing curves"
+      ]
+    }
+  ],
+  "unknowns": [
+    "Triplet swing curve interpolation beyond linear offset remains unverified"
+  ]
+}

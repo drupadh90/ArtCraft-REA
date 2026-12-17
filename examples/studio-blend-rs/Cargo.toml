@@ -1,0 +1,10 @@
+[package]
+name = "studio-blend-rs"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Unified clean-room audio container + BPM grid studio with Loudness Guard"
+
+[dependencies]
+thiserror = "2.0"
+rayon = "1.10"

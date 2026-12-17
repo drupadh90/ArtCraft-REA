@@ -1,0 +1,16 @@
+[
+  {
+    "id": "FEAT-001",
+    "name": "loudness_guard",
+    "description": "Clamp peak amplitude safely to -1.0 dBFS before clean-room container export",
+    "route_path": "/api/feature/loudness_guard",
+    "ui_label": "Loudness Guard",
+    "handler_summary": "Applies deterministic -1.0 dBFS headroom limiter prior to export",
+    "inputs": ["&str"],
+    "outputs": ["CustomFeatureOutput"],
+    "acceptance_checks": [
+      "GET / renders Loudness Guard control",
+      "POST /api/feature/loudness_guard returns HTTP 200 JSON with ok=true"
+    ]
+  }
+]

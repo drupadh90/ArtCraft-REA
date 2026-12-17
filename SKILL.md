@@ -41,13 +41,13 @@ Never repeat shallow MVP failures:
 
 ## 3. Repository Architecture
 
-- [`SKILL.md`](./SKILL.md): Operational playbook, triggers, clean-room rules, differential RE loop, and verification gates.
+- [`SKILL.md`](./SKILL.md): Operational playbook, triggers, clean-room rules, differential RE loop, multi-target blending, self-verification, and `localhost` preview gates.
 - [`rust-core/`](./rust-core/Cargo.toml): Cargo workspace:
-  - [`crates/re-evidence`](./rust-core/crates/re-evidence/Cargo.toml): Evidence ledger (`high|medium|low|unverified`), falsification checks, `unknowns` quarantine, deterministic SHA-256 snapshots, and `diff` between ledger revisions.
-  - [`crates/re-inspect`](./rust-core/crates/re-inspect/Cargo.toml): Header/magic inspection, bounds-checked typed offset reads (`u8`/`u16`/`u32`/`u64` LE/BE, `cstr`, `lp_u8`/`lp_u16`/`lp_u32`, `bytes:N`), byte/region diffing with LE/BE scalar delta interpretation, `rayon`-parallel wildcard hex/ASCII/TLV chunk scanning, and multi-sample schema inference.
-  - [`crates/re-codegen`](./rust-core/crates/re-codegen/Cargo.toml): Generates complete, compilable Rust crates (`Cargo.toml`, `src/error.rs`, `src/format.rs`, `src/state_machine.rs`, `src/capabilities.rs`, `src/main.rs`, `tests/integration_tests.rs`) from a verified `SpecManifest`—refusing `low`/`unverified` claims.
-- [`python-bridge/`](./python-bridge/pyproject.toml): Thin Python CLI (`artcraft_rea`) wrapping `cargo` and Rust tools, running `craft` verification loops, and rendering Markdown/JSON handoff packets.
-- [`examples/`](./examples/): Complete differential `.pfrm` investigation + `SpecManifest` + crafted Rust crate [`pulseframe-rs`](./examples/pulseframe-rs/Cargo.toml).
+  - [`crates/re-evidence`](./rust-core/crates/re-evidence/Cargo.toml): Evidence ledger (`high|medium|low|unverified`, including `custom_feature`), falsification checks, `unknowns` quarantine, deterministic SHA-256 snapshots, `diff`, and multi-target `merge`.
+  - [`crates/re-inspect`](./rust-core/crates/re-inspect/Cargo.toml): Header/magic inspection, bounds-checked typed offset reads (`u8`/`u16`/`u32`/`u64` LE/BE, `cstr`, `lp_u8`/`lp_u16`/`lp_u32`, `bytes:N`), byte/region diffing with LE/BE scalar delta interpretation, `rayon`-parallel wildcard hex/ASCII/TLV chunk scanning, multi-sample schema inference, and `audit-crate` stub detection.
+  - [`crates/re-codegen`](./rust-core/crates/re-codegen/Cargo.toml): Generates complete, compilable Rust crates (`Cargo.toml`, `src/error.rs`, `src/format.rs`, `src/state_machine.rs`, `src/capabilities.rs`, `src/custom_features.rs`, `src/server.rs` for `localhost` preview, `src/main.rs`, `tests/integration_tests.rs`) and supports multi-target + custom-feature `blend`.
+- [`python-bridge/`](./python-bridge/pyproject.toml): Thin Python CLI (`artcraft_rea`) wrapping `cargo` and Rust tools, running `blend`, `craft --verify-preview`, `preview-verify`, and rendering Markdown/JSON handoff packets.
+- [`examples/`](./examples/): End-to-end differential `.pfrm` (`pulseframe-rs`), tempo target (`beatgrid`), and blended `localhost` studio (`studio-blend-rs`).
 
 ---
 
@@ -56,7 +56,7 @@ Never repeat shallow MVP failures:
 Execute all five phases in sequence. Do not advance to code generation until Phase 3 gates pass.
 
 ### Phase 1 — Scope & Target Contract
-1. Define exact target inputs, expected Rust crate output (`library`, `cli`, or `library_and_cli`), public specs allowed, and explicit exclusions (no DRM/licensing/anti-cheat, no proprietary source).
+1. Define exact target inputs, expected Rust crate output (`library`, `cli`, `library_and_cli`, or `web_app`), public specs allowed, and explicit exclusions (no DRM/licensing/anti-cheat, no proprietary source).
 2. Initialize the clean-room project workspace:
    ```bash
    python -m artcraft_rea init --project <name> --domain <domain> --out <work_dir>
@@ -99,19 +99,43 @@ Translate ONLY verified (`high` / `medium`) claims into a versioned `SpecManifes
 - `clean_room`: `clean_room_only`, `no_proprietary_source`, `no_drm_bypass`, `zero_telemetry` (all `true`).
 - `format`: `magic_ascii`/`magic_hex`, `endianness`, `header_fields` (`u8|u16|u32|u64|four_cc|bytes|null_string|len_string_u8|len_string_u16|len_string_u32`), `has_chunks`, `expected_total_size_field`, `expected_chunk_count_field`, and `flag_bits`.
 - `state_machine` (optional): `initial_state`, `states`, `transitions` citing verified `EV-*` IDs.
-- `capabilities` and `unknowns`: quarantined unverified edges carried visibly into Rust code.
+- `capabilities`, `custom_features`, and `unknowns`: quarantined unverified edges carried visibly into Rust code.
+- `preview` (mandatory for interactive/web/UI builds): `{ host: "127.0.0.1" | "localhost", port: 8787, title, expected_ui_markers }`.
 - Validate strictly (`re-codegen` rejects `low` or `unverified` citations in verified fields):
   ```bash
   python -m artcraft_rea validate --ledger <work_dir>/evidence.json --spec <work_dir>/spec.json --strict
   ```
 
-### Phase 5 — Craft-to-Completion Rust Build & Verification
-1. Run the automated `craft` pipeline (validates gates -> generates typed Rust crate + `tests/integration_tests.rs` -> executes `cargo check --all-targets` and `cargo test`):
+### Phase 4B — Multi-Product Feature Blending & Custom Feature Injection
+- **Multi-Product Fusion**: Combine selected verified capabilities from two or more clean-room targets (plus optional custom features) into one unified Rust `SpecManifest` and merged ledger:
+  ```bash
+  python -m artcraft_rea blend \
+    --name <unified-crate> --kind web_app \
+    --description "<unified clean-room app>" \
+    --source target_a/spec.json:cap_a --ledger target_a/evidence.json \
+    --source target_b/spec.json:cap_b --ledger target_b/evidence.json \
+    --custom-feature custom_guard:"Add custom validation rule" \
+    --preview-port 8787 --preview-marker "Custom Guard" \
+    --merged-ledger <work_dir>/merged_evidence.json \
+    --out <work_dir>/blended_spec.json
+  ```
+- **Single-Target + Custom Feature Additions**: Pass a single primary `--source` together with `--custom-feature` or `--custom-features <custom.json>` to extend one target without requiring additional reverse-engineered projects.
+
+### Phase 5 — Autonomous Self-Verification, Self-Repair & Mandatory `localhost` Preview
+Never present a target, blended build, or feature-extended build until you have verified it autonomously:
+1. Run `craft --verify-preview` (validates gates -> generates Rust modules + `src/server.rs` + `tests/integration_tests.rs` -> runs `audit-crate` for zero `todo!()`/`unimplemented!()` stubs -> runs `cargo check --all-targets` & `cargo test` -> starts and probes `http://localhost:<port>`):
    ```bash
-   python -m artcraft_rea craft --ledger <work_dir>/evidence.json --spec <work_dir>/spec.json --out <target_crate_dir> --force
+   python -m artcraft_rea craft --ledger <work_dir>/evidence.json --spec <work_dir>/spec.json --out <target_crate_dir> --force --verify-preview
    ```
-2. Implement any target domain algorithms/refinements in the crafted crate's Rust modules (preserving zero `todo!()` and zero telemetry). If compiler errors or test assertions fail, fix and re-run `cargo test` until green.
-3. Produce both Markdown and JSON handoff reports detailing proven invariants vs. quarantined `unknowns`:
+2. Run standalone `localhost` verification whenever customizing UI/layout, visual markers, or interactive endpoints:
+   ```bash
+   python -m artcraft_rea preview-verify --crate <target_crate_dir> --port 8787 --marker "<expected UI text>"
+   ```
+3. **Self-Repair Loop**: If `audit-crate`, `cargo check`, `cargo test`, `GET /` visual/marker checks, `GET /health`, `GET /api/manifest`, or `POST /api/feature/*` / `/api/inspect` / `/api/state/*` fails or shows runtime errors, fix the implementation autonomously and re-run `preview-verify` until green.
+4. **Always Report `localhost` Details**: When an interactive/web preview was built, report the exact `http://localhost:<port>` (`http://127.0.0.1:<port>`) URL and start/stop commands:
+   - Start: `cargo run --manifest-path <target_crate_dir>/Cargo.toml -- serve --port 8787`
+   - Stop: `Ctrl+C`
+5. Emit Markdown and JSON handoff reports detailing proven invariants vs. quarantined `unknowns`:
    ```bash
    python -m artcraft_rea packet --ledger <work_dir>/evidence.json --spec <work_dir>/spec.json --format markdown --out <work_dir>/agent_packet.md
    python -m artcraft_rea packet --ledger <work_dir>/evidence.json --spec <work_dir>/spec.json --format json --out <work_dir>/agent_packet.json
@@ -151,8 +175,10 @@ cargo test --manifest-path rust-core/Cargo.toml --workspace
 PYTHONPATH=python-bridge/src python -m unittest discover -s python-bridge/tests -v
 PYTHONPATH=python-bridge/src python -m artcraft_rea smoke --workdir .artcraft-smoke
 
-# 3. Verify the crafted example Rust crate
+# 3. Verify the crafted example Rust crates and localhost preview
 cargo test --manifest-path examples/pulseframe-rs/Cargo.toml
+cargo test --manifest-path examples/studio-blend-rs/Cargo.toml
+PYTHONPATH=python-bridge/src python -m artcraft_rea preview-verify --crate examples/studio-blend-rs --port 8787
 ```
 
 (On Windows PowerShell, set `$env:PYTHONPATH = "python-bridge/src"` before running `python -m ...`.)

@@ -2,6 +2,7 @@
 //! Strictly clean-room: zero proprietary source code, zero telemetry.
 
 pub mod capabilities;
+pub mod custom_features;
 pub mod error;
 pub mod format;
 pub mod state_machine;

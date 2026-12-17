@@ -56,11 +56,11 @@ Set `ARTCRAFT_SKILL_DIR` before running `install.sh` / `install.ps1` (defaults t
 - [`SKILL.md`](SKILL.md) — High-rigor playbook: anti-stub/anti-hallucination rules, clean-room boundaries, differential RE loop, falsification contract, and craft-to-completion gates.
 - [`install.sh`](install.sh) / [`install.ps1`](install.ps1) — Single-line installers that download the repo, build `rust-core`, and register `artcraft-rea`.
 - [`rust-core/`](rust-core/Cargo.toml) — Rust Cargo workspace:
-  - `crates/re-evidence` — Evidence ledger (`high|medium|low|unverified`), falsification checks, `unknowns` quarantine, deterministic SHA-256 snapshots, and `diff` across ledger versions.
-  - `crates/re-inspect` — Safe header/magic inspection, typed offset reads (`u8`/`u16`/`u32`/`u64` LE/BE, `cstr`, `lp_u8`/`lp_u16`/`lp_u32`), byte/region diffing with scalar-delta decoding, `rayon` wildcard hex/ASCII/TLV scanning, and multi-sample schema inference.
-  - `crates/re-codegen` — Compilable Rust crate generator from verified `SpecManifest` files (typed headers, bounds-checked readers, `thiserror` error enums, bitflag accessors, optional `state_machine.rs`, `rayon` batch parsing, and automated `tests/integration_tests.rs`).
-- [`python-bridge/`](python-bridge/pyproject.toml) — Lightweight Python CLI (`artcraft_rea`) wrapping `cargo` and Rust tools, running `craft` verification loops, rendering Markdown/JSON handoff reports, and executing smoke checks.
-- [`examples/`](examples/pulseframe/README.md) — Complete differential `.pfrm` analysis + evidence manifest + `SpecManifest` + crafted `pulseframe-rs` crate passing `cargo test`.
+  - `crates/re-evidence` — Evidence ledger (`high|medium|low|unverified`, including `custom_feature`), falsification checks, `unknowns` quarantine, deterministic SHA-256 snapshots, `diff`, and multi-target `merge`.
+  - `crates/re-inspect` — Safe header/magic inspection, typed offset reads (`u8`/`u16`/`u32`/`u64` LE/BE, `cstr`, `lp_u8`/`lp_u16`/`lp_u32`), byte/region diffing with scalar-delta decoding, `rayon` wildcard hex/ASCII/TLV scanning, multi-sample schema inference, and `audit-crate` stub verification.
+  - `crates/re-codegen` — Compilable Rust crate generator from verified `SpecManifest` files (typed headers, bounds-checked readers, `thiserror` errors, bitflag accessors, optional `state_machine.rs`, `custom_features.rs`, `server.rs` `localhost` preview server, `rayon` batch parsing, `tests/integration_tests.rs`, plus multi-target + custom-feature `blend`).
+- [`python-bridge/`](python-bridge/pyproject.toml) — Lightweight Python CLI (`artcraft_rea`) wrapping `cargo` and Rust tools, running `blend`, `craft --verify-preview`, `preview-verify`, rendering Markdown/JSON handoff reports, and executing smoke checks.
+- [`examples/`](examples/pulseframe/README.md) — Differential `.pfrm` crate (`pulseframe-rs`), second target (`beatgrid`), and blended `localhost` studio crate ([`studio-blend-rs`](examples/studio-blend/README.md)) passing `cargo test` and `localhost` HTTP verification.
 
 ## Quick Verification
 
@@ -75,6 +75,8 @@ PYTHONPATH=python-bridge/src python -m unittest discover -s python-bridge/tests 
 # Run end-to-end smoke check
 PYTHONPATH=python-bridge/src python -m artcraft_rea smoke --workdir .artcraft-smoke
 
-# Test the crafted example Rust crate
+# Test the crafted example Rust crates and localhost preview
 cargo test --manifest-path examples/pulseframe-rs/Cargo.toml
+cargo test --manifest-path examples/studio-blend-rs/Cargo.toml
+PYTHONPATH=python-bridge/src python -m artcraft_rea preview-verify --crate examples/studio-blend-rs --port 8787
 ```

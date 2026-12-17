@@ -97,6 +97,96 @@ class ArtCraftReaBridgeTests(unittest.TestCase):
             finally:
                 os.chdir(original_cwd)
 
+    def test_single_target_custom_feature_and_localhost_preview(self) -> None:
+        root = find_repo_root()
+        ledger = root / "examples" / "pulseframe" / "evidence.json"
+        spec = root / "examples" / "pulseframe" / "spec.json"
+        sample_hex = (root / "examples" / "pulseframe" / "fixtures" / "minimal.pfrm").read_bytes().hex()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            out_spec = tmp_path / "custom_spec.json"
+            out_crate = tmp_path / "pulseframe-custom"
+
+            rc_blend = cli_main(
+                [
+                    "blend",
+                    "--name",
+                    "pulseframe-custom",
+                    "--kind",
+                    "web_app",
+                    "--description",
+                    "Single-target PulseFrame extended with custom tempo snap",
+                    "--source",
+                    f"{spec}:parse_pulseframe",
+                    "--custom-feature",
+                    "tempo_snap:Snap exported cue points to BPM grid",
+                    "--preview-title",
+                    "PulseFrame Custom Studio",
+                    "--preview-port",
+                    "8791",
+                    "--preview-marker",
+                    "Tempo Snap",
+                    "--out",
+                    str(out_spec),
+                ]
+            )
+            self.assertEqual(rc_blend, 0)
+
+            rc_craft = cli_main(
+                [
+                    "craft",
+                    "--ledger",
+                    str(ledger),
+                    "--spec",
+                    str(out_spec),
+                    "--out",
+                    str(out_crate),
+                    "--force",
+                ]
+            )
+            self.assertEqual(rc_craft, 0)
+
+            rc_prev = cli_main(
+                [
+                    "preview-verify",
+                    "--crate",
+                    str(out_crate),
+                    "--port",
+                    "0",
+                    "--marker",
+                    "Tempo Snap",
+                    "--inspect-hex",
+                    sample_hex,
+                    "--state-event",
+                    "ReadHeader",
+                ]
+            )
+            self.assertEqual(rc_prev, 0)
+
+    def test_multi_target_blend_example_localhost_preview(self) -> None:
+        root = find_repo_root()
+        studio_crate = root / "examples" / "studio-blend-rs"
+        self.assertTrue((studio_crate / "Cargo.toml").is_file())
+        sample_hex = (root / "examples" / "pulseframe" / "fixtures" / "stereo_96k.pfrm").read_bytes().hex()
+
+        rc_prev = cli_main(
+            [
+                "preview-verify",
+                "--crate",
+                str(studio_crate),
+                "--port",
+                "0",
+                "--marker",
+                "Loudness Guard",
+                "--inspect-hex",
+                sample_hex,
+                "--state-event",
+                "ReadHeader",
+            ]
+        )
+        self.assertEqual(rc_prev, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

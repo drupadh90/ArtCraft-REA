@@ -1,0 +1,54 @@
+{
+  "schema_version": "1.0",
+  "project_name": "beatgrid",
+  "target_domain": "tempo-marker-engine",
+  "clean_room": {
+    "clean_room_only": true,
+    "prohibited_sources_excluded": true,
+    "no_drm_bypass": true,
+    "telemetry_disabled": true
+  },
+  "entries": [
+    {
+      "evidence_id": "EV-001",
+      "title": "Public BPM quantization and cue-marker alignment behavior",
+      "source_type": "public_spec",
+      "source_ref": "examples/beatgrid/README.md#tempo-spec",
+      "source_target": "beatgrid",
+      "confidence": "high",
+      "observations": [
+        "Beat grid divides sample timeline into uniform intervals of (60 / bpm) * sample_rate frames",
+        "Cue markers snap deterministically to nearest grid tick"
+      ],
+      "falsification_check": "Verify cue marker at 24001 frames @ 120 BPM 48kHz snaps to 24000 frames",
+      "unknowns": [],
+      "tags": ["tempo", "grid"]
+    },
+    {
+      "evidence_id": "EV-002",
+      "title": "Swing offset quantization rule",
+      "source_type": "black_box_output",
+      "source_ref": "examples/beatgrid/README.md#swing-notes",
+      "source_target": "beatgrid",
+      "confidence": "medium",
+      "observations": [
+        "Off-beat 16th subdivisions shift forward by percentage swing parameter"
+      ],
+      "falsification_check": "With swing=0%, off-beat positions remain strictly equidistant",
+      "unknowns": [
+        "Triplet swing curve interpolation beyond linear offset remains unverified"
+      ],
+      "tags": ["swing"]
+    }
+  ],
+  "limitations": [
+    {
+      "limitation_id": "LIM-001",
+      "description": "Variable tempo-map ramps within a single project are not yet modeled",
+      "impact": "degraded",
+      "related_evidence": ["EV-002"],
+      "mitigation": "Treat single-BPM grid quantization as canonical until tempo-map curves are verified"
+    }
+  ],
+  "unknowns": []
+}

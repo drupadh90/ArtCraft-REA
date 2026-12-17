@@ -41,6 +41,7 @@ pub enum CrateKind {
     Library,
     Cli,
     LibraryAndCli,
+    WebApp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +143,8 @@ pub struct CapabilitySpec {
     pub id: String,
     pub name: String,
     pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_target: Option<String>,
     pub evidence_ids: Vec<String>,
     #[serde(default)]
     pub inputs: Vec<String>,
@@ -149,6 +152,66 @@ pub struct CapabilitySpec {
     pub outputs: Vec<String>,
     #[serde(default, alias = "unresolved_unknowns")]
     pub unknowns: Vec<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_loopback_host() -> String {
+    "127.0.0.1".to_string()
+}
+
+fn default_preview_port() -> u16 {
+    8787
+}
+
+/// Provenance and selected-feature filter for a clean-room target included in a blend.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlendSourceSpec {
+    pub source_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec_path: Option<String>,
+    #[serde(default)]
+    pub selected_capabilities: Vec<String>,
+    #[serde(default = "default_true")]
+    pub include_format: bool,
+    #[serde(default = "default_true")]
+    pub include_state_machine: bool,
+}
+
+/// Custom feature specification added on top of a primary or blended target.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomFeatureSpec {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_label: Option<String>,
+    #[serde(default)]
+    pub handler_summary: String,
+    #[serde(default)]
+    pub inputs: Vec<String>,
+    #[serde(default)]
+    pub outputs: Vec<String>,
+    #[serde(default)]
+    pub acceptance_checks: Vec<String>,
+}
+
+/// Mandatory `localhost` preview configuration for interactive or web Rust apps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalhostPreviewSpec {
+    #[serde(default = "default_loopback_host")]
+    pub host: String,
+    #[serde(default = "default_preview_port")]
+    pub port: u16,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_theme: Option<String>,
+    #[serde(default)]
+    pub expected_ui_markers: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,16 +222,23 @@ pub struct SpecManifest {
     pub description: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence_ledger_sha256: Option<String>,
+    #[serde(default)]
     pub required_evidence_ids: Vec<String>,
     pub clean_room: CleanRoomAttestation,
     #[serde(default)]
     pub use_rayon: bool,
+    #[serde(default)]
+    pub blend_sources: Vec<BlendSourceSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<FormatSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_machine: Option<StateMachineSpec>,
     #[serde(default)]
     pub capabilities: Vec<CapabilitySpec>,
+    #[serde(default)]
+    pub custom_features: Vec<CustomFeatureSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<LocalhostPreviewSpec>,
     #[serde(default, alias = "unresolved_unknowns")]
     pub unknowns: Vec<String>,
 }
@@ -195,6 +265,28 @@ impl SpecManifest {
     /// Converts Cargo package name (`my-crate`) into a valid Rust library identifier (`my_crate`).
     pub fn rust_ident(&self) -> String {
         self.crate_name.replace('-', "_")
+    }
+
+    /// Returns true when the crate exposes an interactive `localhost` preview server.
+    pub fn has_localhost_preview(&self) -> bool {
+        self.preview.is_some() || self.crate_kind == CrateKind::WebApp
+    }
+
+    /// Returns effective `LocalhostPreviewSpec` when preview is enabled.
+    pub fn effective_preview(&self) -> Option<LocalhostPreviewSpec> {
+        if let Some(p) = &self.preview {
+            Some(p.clone())
+        } else if self.crate_kind == CrateKind::WebApp {
+            Some(LocalhostPreviewSpec {
+                host: default_loopback_host(),
+                port: default_preview_port(),
+                title: self.crate_name.clone(),
+                ui_theme: Some("clean-room-dark".to_string()),
+                expected_ui_markers: vec![self.crate_name.clone()],
+            })
+        } else {
+            None
+        }
     }
 
     /// Resolves magic bytes from `magic_ascii` or `magic_hex` when a format is specified.
@@ -263,9 +355,13 @@ impl SpecManifest {
             errors.push("clean_room.zero_telemetry must be true".to_string());
         }
 
-        if self.format.is_none() && self.state_machine.is_none() && self.capabilities.is_empty() {
+        if self.format.is_none()
+            && self.state_machine.is_none()
+            && self.capabilities.is_empty()
+            && self.custom_features.is_empty()
+        {
             errors.push(
-                "SpecManifest must define at least one of: format, state_machine, or capabilities"
+                "SpecManifest must define at least one of: format, state_machine, capabilities, or custom_features"
                     .to_string(),
             );
         }
@@ -273,7 +369,7 @@ impl SpecManifest {
         let mut cited_evidence = HashSet::new();
         let mut verified_required_evidence = HashSet::new();
 
-        if self.required_evidence_ids.is_empty() {
+        if self.required_evidence_ids.is_empty() && self.custom_features.is_empty() {
             errors.push("required_evidence_ids must cite at least one EV-* ID".to_string());
         }
         for ev in &self.required_evidence_ids {
@@ -449,6 +545,48 @@ impl SpecManifest {
                     cited_evidence.insert(ev.clone());
                     verified_required_evidence.insert(ev.clone());
                 }
+            }
+        }
+
+        let mut custom_ids = HashSet::new();
+        let mut custom_names = HashSet::new();
+        for feat in &self.custom_features {
+            if feat.id.trim().is_empty() {
+                errors.push("Custom feature id must not be empty".to_string());
+            }
+            if !custom_ids.insert(feat.id.clone()) {
+                errors.push(format!("Duplicate custom feature id '{}'", feat.id));
+            }
+            if !is_valid_rust_ident(&feat.name) {
+                errors.push(format!(
+                    "Custom feature '{}' has invalid Rust identifier name '{}'",
+                    feat.id, feat.name
+                ));
+            }
+            if !custom_names.insert(feat.name.clone()) {
+                errors.push(format!("Duplicate custom feature name '{}'", feat.name));
+            }
+            if feat.description.trim().is_empty() {
+                errors.push(format!("Custom feature '{}' has an empty description", feat.id));
+            }
+        }
+
+        if let Some(preview) = &self.preview {
+            let host = preview.host.trim();
+            if host != "127.0.0.1" && host != "localhost" {
+                errors.push(format!(
+                    "preview.host '{}' must be '127.0.0.1' or 'localhost'",
+                    preview.host
+                ));
+            }
+            if preview.port < 1024 {
+                errors.push(format!(
+                    "preview.port {} must be an unprivileged port (>= 1024)",
+                    preview.port
+                ));
+            }
+            if preview.title.trim().is_empty() {
+                errors.push("preview.title must not be empty".to_string());
             }
         }
 

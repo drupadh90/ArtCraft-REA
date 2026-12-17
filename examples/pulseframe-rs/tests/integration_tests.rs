@@ -49,3 +49,11 @@ fn integration_state_machine_transitions() {
     let next = sm.apply(Event::ReadHeader).expect("valid initial transition");
     assert_eq!(next, State::HeaderParsed);
 }
+
+use pulseframe_rs::custom_features::{execute_custom_feature, CUSTOM_FEATURES};
+
+#[test]
+fn integration_custom_features_and_provenance() {
+    assert!(execute_custom_feature("__unknown__", "").is_none());
+    assert_eq!(CUSTOM_FEATURES.len(), 0);
+}

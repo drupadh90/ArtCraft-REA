@@ -95,6 +95,7 @@ pub enum SourceType {
     BinaryFixture,
     ProtocolCapture,
     DifferentialTest,
+    CustomFeature,
 }
 
 impl fmt::Display for SourceType {
@@ -105,6 +106,7 @@ impl fmt::Display for SourceType {
             Self::BinaryFixture => "binary_fixture",
             Self::ProtocolCapture => "protocol_capture",
             Self::DifferentialTest => "differential_test",
+            Self::CustomFeature => "custom_feature",
         };
         f.write_str(label)
     }
@@ -120,6 +122,7 @@ impl FromStr for SourceType {
             "binary_fixture" => Ok(Self::BinaryFixture),
             "protocol_capture" => Ok(Self::ProtocolCapture),
             "differential_test" => Ok(Self::DifferentialTest),
+            "custom_feature" => Ok(Self::CustomFeature),
             other => Err(EvidenceError::InvalidEnum {
                 kind: "source_type",
                 value: other.to_string(),
@@ -213,6 +216,8 @@ pub struct EvidenceEntry {
     pub title: String,
     pub source_type: SourceType,
     pub source_ref: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_target: Option<String>,
     pub confidence: ConfidenceLevel,
     pub observations: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -816,6 +821,99 @@ impl EvidenceLedger {
     }
 }
 
+/// Result of merging multiple clean-room evidence ledgers for multi-target blending.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergedLedgerResult {
+    pub ledger: EvidenceLedger,
+    /// Per-source map from original `EV-*` ID to merged `EV-T<n>-*` ID.
+    pub id_maps: Vec<BTreeMap<String, String>>,
+}
+
+/// Merges one or more clean-room evidence ledgers into a unified ledger, scoping IDs by source
+/// target to prevent collisions while preserving `source_target`, limitations, and unknowns.
+pub fn merge_ledgers(
+    sources: &[(&str, &EvidenceLedger)],
+    project_name: impl Into<String>,
+    target_domain: impl Into<String>,
+) -> Result<MergedLedgerResult, EvidenceError> {
+    if sources.is_empty() {
+        return Err(EvidenceError::Validation(vec![
+            "merge_ledgers requires at least one source ledger".to_string(),
+        ]));
+    }
+
+    let mut merged = EvidenceLedger::new(project_name, target_domain);
+    let mut id_maps = Vec::with_capacity(sources.len());
+
+    for (idx, (source_label, ledger)) in sources.iter().enumerate() {
+        let report = ledger.validate();
+        if !report.valid {
+            return Err(EvidenceError::Validation(report.errors));
+        }
+
+        let mut map = BTreeMap::new();
+        let target_tag = format!("T{}", idx + 1);
+
+        for entry in &ledger.entries {
+            let suffix = entry
+                .evidence_id
+                .strip_prefix("EV-")
+                .unwrap_or(&entry.evidence_id);
+            let new_id = if sources.len() == 1 {
+                entry.evidence_id.clone()
+            } else {
+                format!("EV-{target_tag}-{suffix}")
+            };
+            map.insert(entry.evidence_id.clone(), new_id.clone());
+
+            let mut cloned = entry.clone();
+            cloned.evidence_id = new_id;
+            if cloned.source_target.is_none() {
+                cloned.source_target = Some((*source_label).to_string());
+            }
+            merged.add_entry(cloned)?;
+        }
+
+        for lim in &ledger.limitations {
+            let lim_suffix = lim
+                .limitation_id
+                .strip_prefix("LIM-")
+                .unwrap_or(&lim.limitation_id);
+            let new_lim_id = if sources.len() == 1 {
+                lim.limitation_id.clone()
+            } else {
+                format!("LIM-{target_tag}-{lim_suffix}")
+            };
+            let mut cloned_lim = lim.clone();
+            cloned_lim.limitation_id = new_lim_id;
+            cloned_lim.related_evidence = cloned_lim
+                .related_evidence
+                .iter()
+                .map(|old| map.get(old).cloned().unwrap_or_else(|| old.clone()))
+                .collect();
+            merged.add_limitation(cloned_lim)?;
+        }
+
+        for unk in &ledger.unknowns {
+            let scoped = if sources.len() == 1 {
+                unk.clone()
+            } else {
+                format!("[{source_label}] {unk}")
+            };
+            if !merged.unknowns.contains(&scoped) {
+                merged.unknowns.push(scoped);
+            }
+        }
+
+        id_maps.push(map);
+    }
+
+    Ok(MergedLedgerResult {
+        ledger: merged.canonicalize(),
+        id_maps,
+    })
+}
+
 /// Validates evidence identifier format (`EV-...`).
 pub fn is_valid_evidence_id(id: &str) -> bool {
     let Some(rest) = id.strip_prefix("EV-") else {
@@ -860,6 +958,7 @@ mod tests {
             title: "Magic header identification".to_string(),
             source_type: SourceType::BinaryFixture,
             source_ref: "fixtures/sample.bin#0..8".to_string(),
+            source_target: None,
             confidence,
             observations: vec!["Starts with ASCII magic 'PFRM'".to_string()],
             falsification_check: Some(
@@ -913,6 +1012,7 @@ mod tests {
                 title: "Guessed offset".to_string(),
                 source_type: SourceType::BinaryFixture,
                 source_ref: "sample.bin#0..4".to_string(),
+                source_target: None,
                 confidence: ConfidenceLevel::High,
                 observations: vec!["Magic bytes observed".to_string()],
                 falsification_check: None,
@@ -928,6 +1028,7 @@ mod tests {
                 title: "Opaque trailer".to_string(),
                 source_type: SourceType::BinaryFixture,
                 source_ref: "sample.bin#64..68".to_string(),
+                source_target: None,
                 confidence: ConfidenceLevel::Unverified,
                 observations: vec!["Trailing 4 bytes vary".to_string()],
                 falsification_check: None,
@@ -998,5 +1099,28 @@ mod tests {
             .errors
             .iter()
             .any(|err| err.contains("unknown evidence_id 'EV-999'")));
+    }
+
+    #[test]
+    fn merges_multiple_ledgers_and_supports_custom_feature_source() {
+        let mut a = EvidenceLedger::new("target-a", "audio");
+        a.add_entry(sample_entry("EV-001", ConfidenceLevel::High))
+            .unwrap();
+
+        let mut b = EvidenceLedger::new("target-b", "tempo");
+        let mut custom = sample_entry("EV-001", ConfidenceLevel::High);
+        custom.source_type = SourceType::CustomFeature;
+        b.add_entry(custom).unwrap();
+
+        let merged = merge_ledgers(
+            &[("target-a", &a), ("target-b", &b)],
+            "studio-blend",
+            "blended-audio",
+        )
+        .unwrap();
+        assert_eq!(merged.ledger.entries.len(), 2);
+        assert_eq!(merged.id_maps[0].get("EV-001").unwrap(), "EV-T1-001");
+        assert_eq!(merged.id_maps[1].get("EV-001").unwrap(), "EV-T2-001");
+        assert!(merged.ledger.validate().strict_ready);
     }
 }

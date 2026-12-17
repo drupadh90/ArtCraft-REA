@@ -1,5 +1,7 @@
 //! Clean-room Rust crate generator from verified ArtCraft-REA `SpecManifest` files.
 
+pub mod blend;
+pub mod preview_template;
 pub mod spec;
 pub mod template;
 
@@ -81,6 +83,7 @@ mod tests {
                 title: "Magic header".to_string(),
                 source_type: SourceType::BinaryFixture,
                 source_ref: "fixtures/sample.pfrm#0..8".to_string(),
+                source_target: None,
                 confidence: conf,
                 observations: vec!["ASCII magic 'PFRM'".to_string()],
                 falsification_check: Some("Flip magic byte and assert InvalidMagic".to_string()),
@@ -112,6 +115,7 @@ mod tests {
                 zero_telemetry: true,
             },
             use_rayon: true,
+            blend_sources: vec![],
             format: Some(FormatSpec {
                 format_name: "PulseFrame".to_string(),
                 magic_ascii: Some("PFRM".to_string()),
@@ -171,11 +175,14 @@ mod tests {
                 id: "CAP-001".to_string(),
                 name: "parse_container".to_string(),
                 description: "Parses PulseFrame chunks safely".to_string(),
+                source_target: None,
                 evidence_ids: vec!["EV-001".to_string()],
                 inputs: vec!["&[u8]".to_string()],
                 outputs: vec!["Document".to_string()],
                 unknowns: vec![],
             }],
+            custom_features: vec![],
+            preview: None,
             unknowns: vec!["Optional CRC chunk unverified".to_string()],
         }
     }
@@ -227,6 +234,94 @@ mod tests {
         assert!(format_rs.contains("CleanRoomError::SizeMismatch"));
         assert!(format_rs.contains("pub fn is_stereo_96k"));
 
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn blends_two_targets_with_custom_features_and_localhost_preview() {
+        use crate::blend::{blend_specs, BlendInput};
+        use crate::spec::{CustomFeatureSpec, LocalhostPreviewSpec};
+
+        let spec_a = sample_spec();
+        let mut spec_b = sample_spec();
+        spec_b.crate_name = "beatgrid-demo".to_string();
+        spec_b.format = None;
+        spec_b.state_machine = None;
+        spec_b.capabilities = vec![CapabilitySpec {
+            id: "CAP-BG-1".to_string(),
+            name: "snap_tempo_grid".to_string(),
+            description: "Aligns markers to detected beat grid".to_string(),
+            source_target: None,
+            evidence_ids: vec!["EV-001".to_string()],
+            inputs: vec!["&[u8]".to_string()],
+            outputs: vec!["Vec<u64>".to_string()],
+            unknowns: vec![],
+        }];
+
+        let custom = vec![CustomFeatureSpec {
+            id: "FEAT-001".to_string(),
+            name: "loudness_guard".to_string(),
+            description: "Normalizes gain peaks safely before export".to_string(),
+            route_path: None,
+            ui_label: Some("Loudness Guard".to_string()),
+            handler_summary: "Clamps headroom to -1.0 dBFS".to_string(),
+            inputs: vec!["f32".to_string()],
+            outputs: vec!["CustomFeatureOutput".to_string()],
+            acceptance_checks: vec!["POST /api/feature/loudness_guard returns 200 OK".to_string()],
+        }];
+
+        let preview = LocalhostPreviewSpec {
+            host: "127.0.0.1".to_string(),
+            port: 8787,
+            title: "Blended Studio Preview".to_string(),
+            ui_theme: Some("clean-room-dark".to_string()),
+            expected_ui_markers: vec!["Loudness Guard".to_string()],
+        };
+
+        let blended = blend_specs(
+            &[
+                BlendInput {
+                    source_name: "pulseframe".to_string(),
+                    spec_path: None,
+                    spec: spec_a,
+                    selected_capabilities: vec!["parse_container".to_string()],
+                    include_format: true,
+                    include_state_machine: true,
+                },
+                BlendInput {
+                    source_name: "beatgrid".to_string(),
+                    spec_path: None,
+                    spec: spec_b,
+                    selected_capabilities: vec!["snap_tempo_grid".to_string()],
+                    include_format: false,
+                    include_state_machine: false,
+                },
+            ],
+            &custom,
+            "studio-blend-demo",
+            CrateKind::WebApp,
+            "Unified clean-room audio studio with custom loudness guard",
+            Some(preview),
+            None,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(blended.capabilities.len(), 2);
+        assert_eq!(blended.custom_features.len(), 1);
+        assert_eq!(blended.blend_sources.len(), 2);
+        assert!(blended.has_localhost_preview());
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp_dir = std::env::temp_dir().join(format!("artcraft-blend-{nanos}"));
+        let gen = generate_crate(&blended, None, &temp_dir, true).unwrap();
+        assert!(gen.generated_files.contains(&"src/server.rs".to_string()));
+        assert!(gen
+            .generated_files
+            .contains(&"src/custom_features.rs".to_string()));
         let _ = fs::remove_dir_all(&temp_dir);
     }
 }

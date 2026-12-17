@@ -10,7 +10,9 @@ from pathlib import Path
 from artcraft_rea.runner import RustBridgeError, build_core_binaries, get_repo_paths
 from artcraft_rea.workflow import (
     add_evidence,
+    audit_rust_crate,
     bench_artifact,
+    blend_specs_cli,
     build_agent_packet,
     craft_crate,
     diff_artifacts,
@@ -19,6 +21,8 @@ from artcraft_rea.workflow import (
     infer_schema,
     init_project,
     inspect_artifact,
+    merge_ledgers,
+    preview_verify_crate,
     read_offset,
     run_smoke_check,
     scan_artifact,
@@ -48,6 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_add.add_argument("--title", required=True)
     p_add.add_argument("--source-type", required=True)
     p_add.add_argument("--source-ref", required=True)
+    p_add.add_argument("--source-target")
     p_add.add_argument("--confidence", required=True)
     p_add.add_argument("--obs", action="append", required=True)
     p_add.add_argument("--falsification")
@@ -61,6 +66,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_diff_led.add_argument("--left", type=Path, required=True)
     p_diff_led.add_argument("--right", type=Path, required=True)
     p_diff_led.add_argument("--out", type=Path)
+
+    p_merge = sub.add_parser("merge-ledgers", help="Merge multiple target evidence ledgers")
+    p_merge.add_argument("--ledgers", nargs="+", type=Path, required=True)
+    p_merge.add_argument("--project", required=True)
+    p_merge.add_argument("--domain", required=True)
+    p_merge.add_argument("--out", type=Path, required=True)
+
+    p_audit = sub.add_parser("audit-crate", help="Audit a Rust crate for todo!/unimplemented! stubs")
+    p_audit.add_argument("--dir", type=Path, required=True)
+    p_audit.add_argument("--out", type=Path)
 
     p_inspect = sub.add_parser("inspect", help="Inspect a file safely via Rust re-inspect")
     p_inspect.add_argument("--input", type=Path, required=True)
@@ -117,12 +132,45 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_craft = sub.add_parser(
         "craft",
-        help="Validate strict gates, generate Rust crate, and verify cargo check + cargo test",
+        help="Validate strict gates, generate Rust crate, audit stubs, and verify cargo check/test",
     )
-    p_craft.add_argument("--ledger", type=Path, required=True)
+    p_craft.add_argument("--ledger", type=Path)
     p_craft.add_argument("--spec", type=Path, required=True)
     p_craft.add_argument("--out", type=Path, required=True)
     p_craft.add_argument("--force", action="store_true")
+    p_craft.add_argument("--verify-preview", action="store_true")
+    p_craft.add_argument("--preview-port", type=int)
+
+    p_blend = sub.add_parser(
+        "blend",
+        help="Blend 1+ SpecManifest targets and/or inject custom features into a unified spec",
+    )
+    p_blend.add_argument("--name", required=True)
+    p_blend.add_argument(
+        "--kind",
+        choices=["library", "cli", "library_and_cli", "web_app"],
+        default="web_app",
+    )
+    p_blend.add_argument("--description", required=True)
+    p_blend.add_argument("--source", action="append", required=True)
+    p_blend.add_argument("--ledger", action="append", type=Path, default=[])
+    p_blend.add_argument("--merged-ledger", type=Path)
+    p_blend.add_argument("--custom-features", type=Path)
+    p_blend.add_argument("--custom-feature", action="append", default=[])
+    p_blend.add_argument("--preview-title")
+    p_blend.add_argument("--preview-port", type=int)
+    p_blend.add_argument("--preview-marker", action="append", default=[])
+    p_blend.add_argument("--out", type=Path, required=True)
+
+    p_prev = sub.add_parser(
+        "preview-verify",
+        help="Self-verify stub audit, cargo test, and live localhost HTTP preview responses",
+    )
+    p_prev.add_argument("--crate", type=Path, required=True)
+    p_prev.add_argument("--port", type=int, default=8787)
+    p_prev.add_argument("--marker", action="append", default=[])
+    p_prev.add_argument("--inspect-hex")
+    p_prev.add_argument("--state-event", action="append", default=[])
 
     p_pkt = sub.add_parser("packet", help="Format a clean-room Markdown or JSON handoff report")
     p_pkt.add_argument("--ledger", type=Path, required=True)
@@ -160,6 +208,7 @@ def main(argv: list[str] | None = None) -> int:
                 title=args.title,
                 source_type=args.source_type,
                 source_ref=args.source_ref,
+                source_target=args.source_target,
                 confidence=args.confidence,
                 observations=args.obs,
                 falsification=args.falsification,
@@ -176,6 +225,21 @@ def main(argv: list[str] | None = None) -> int:
             res = diff_ledgers(left_ledger=args.left, right_ledger=args.right, out_path=args.out)
             print(json.dumps(res, indent=2))
             return 0
+
+        if args.command == "merge-ledgers":
+            res = merge_ledgers(
+                ledgers=args.ledgers,
+                project=args.project,
+                domain=args.domain,
+                out_path=args.out,
+            )
+            print(json.dumps(res, indent=2))
+            return 0
+
+        if args.command == "audit-crate":
+            res = audit_rust_crate(crate_dir=args.dir, out_path=args.out)
+            print(json.dumps(res, indent=2))
+            return 0 if res["clean"] else 2
 
         if args.command == "inspect":
             res = inspect_artifact(
@@ -258,6 +322,37 @@ def main(argv: list[str] | None = None) -> int:
                 spec_path=args.spec,
                 out_dir=args.out,
                 force=args.force,
+                verify_preview=args.verify_preview,
+                preview_port=args.preview_port,
+            )
+            print(json.dumps(res, indent=2))
+            return 0
+
+        if args.command == "blend":
+            res = blend_specs_cli(
+                name=args.name,
+                kind=args.kind,
+                description=args.description,
+                sources=args.source,
+                out_spec=args.out,
+                ledgers=args.ledger,
+                merged_ledger_out=args.merged_ledger,
+                custom_features_file=args.custom_features,
+                inline_custom_features=args.custom_feature,
+                preview_title=args.preview_title,
+                preview_port=args.preview_port,
+                preview_markers=args.preview_marker,
+            )
+            print(json.dumps(res, indent=2))
+            return 0
+
+        if args.command == "preview-verify":
+            res = preview_verify_crate(
+                crate_dir=args.crate,
+                port=args.port,
+                expected_markers=args.marker,
+                inspect_hex=args.inspect_hex,
+                state_events=args.state_event,
             )
             print(json.dumps(res, indent=2))
             return 0
