@@ -203,8 +203,12 @@ $pyCmd = Get-Command python -ErrorAction SilentlyContinue
 if (-not $pyCmd) { $pyCmd = Get-Command python3 -ErrorAction SilentlyContinue }
 if ($pyCmd) {
     $bridgeDir = Join-Path $ResolvedTarget "python-bridge"
-    & $pyCmd.Source -m pip install -e $bridgeDir *> $null
-    if ($LASTEXITCODE -eq 0) {
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    & $pyCmd.Source -m pip install -e $bridgeDir 2>&1 | Out-Null
+    $pipRc = $LASTEXITCODE
+    $ErrorActionPreference = $prevPref
+    if ($pipRc -eq 0) {
         Write-Host "Installed Python bridge CLI (artcraft-rea)."
     } else {
         Write-Host "Using zero-dependency PYTHONPATH mode: `$env:PYTHONPATH = `"$bridgeDir\src`"; python -m artcraft_rea --help"
