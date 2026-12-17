@@ -24,7 +24,7 @@ pub struct DiffRegion {
     pub right_length: usize,
     pub left_hex: String,
     pub right_hex: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub scalar_candidates: Vec<ScalarDelta>,
 }
 

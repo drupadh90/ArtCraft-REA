@@ -81,7 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_inspect.add_argument("--input", type=Path, required=True)
     p_inspect.add_argument("--out", type=Path)
     p_inspect.add_argument("--chunk-size", type=int, default=4096)
-    p_inspect.add_argument("--min-string", type=int, default=4)
+    p_inspect.add_argument("--min-string", type=int, default=3)
     p_inspect.add_argument("--hex-bytes", type=int, default=64)
 
     p_read = sub.add_parser("read-offset", help="Safely read a typed scalar or string at offset")
@@ -93,8 +93,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_scan = sub.add_parser("scan", help="Scan bytes for hex patterns, ASCII strings, or TLV chunks")
     p_scan.add_argument("--input", type=Path, required=True)
-    p_scan.add_argument("--pattern")
-    p_scan.add_argument("--ascii")
+    p_scan.add_argument("--pattern", help="Hex byte pattern (e.g. '50 46 ?? 4D') or 'ascii:<text>'")
+    p_scan.add_argument("--ascii", help="Literal ASCII text substring to scan for")
     p_scan.add_argument("--chunks-from", type=int)
     p_scan.add_argument("--endian", default="little")
     p_scan.add_argument("--max-hits", type=int, default=64)

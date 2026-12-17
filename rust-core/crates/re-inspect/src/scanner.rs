@@ -66,7 +66,7 @@ pub fn parse_hex_pattern(pattern: &str) -> Result<Vec<PatternToken>, InspectErro
         let compact: String = pattern.chars().filter(|c| !c.is_whitespace()).collect();
         if compact.is_empty() || compact.len() % 2 != 0 {
             return Err(InspectError::InvalidParameter(
-                "hex pattern must contain space-separated bytes or even-length hex/?? pairs"
+                "hex pattern must contain space-separated bytes or even-length hex/?? pairs (or use --ascii <text> / --pattern ascii:<text>)"
                     .to_string(),
             ));
         }
@@ -89,17 +89,32 @@ pub fn parse_hex_pattern(pattern: &str) -> Result<Vec<PatternToken>, InspectErro
             tokens.push(PatternToken::Wildcard);
         } else if part.len() == 2 {
             let val = u8::from_str_radix(&part, 16).map_err(|_| {
-                InspectError::InvalidParameter(format!("invalid hex pattern byte '{part}'"))
+                InspectError::InvalidParameter(format!(
+                    "invalid hex pattern byte '{part}' (for ASCII search use --ascii <text> or --pattern ascii:<text>)"
+                ))
             })?;
             tokens.push(PatternToken::Exact(val));
         } else {
             return Err(InspectError::InvalidParameter(format!(
-                "invalid pattern token '{part}' (expected 2 hex digits or '??')"
+                "invalid pattern token '{part}' (expected 2 hex digits or '??'; for ASCII use --ascii <text> or --pattern ascii:<text>)"
             )));
         }
     }
 
     Ok(tokens)
+}
+
+/// Scans `data` using `--pattern` syntax: hex by default, or `ascii:<text>` / `hex:<hex>`.
+pub fn scan_pattern(
+    data: &[u8],
+    pattern: &str,
+    max_hits: usize,
+) -> Result<PatternScanReport, InspectError> {
+    if let Some(text) = pattern.strip_prefix("ascii:") {
+        return scan_ascii_pattern(data, text, max_hits);
+    }
+    let hex_spec = pattern.strip_prefix("hex:").unwrap_or(pattern);
+    scan_hex_pattern(data, hex_spec, max_hits)
 }
 
 /// Scans `data` for an ASCII substring in parallel via `rayon`.

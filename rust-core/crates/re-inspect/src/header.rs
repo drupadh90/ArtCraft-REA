@@ -318,6 +318,7 @@ pub fn read_value_at(
 struct MagicEntry {
     name: &'static str,
     category: &'static str,
+    offset: usize,
     bytes: &'static [u8],
 }
 
@@ -325,64 +326,131 @@ const KNOWN_SIGNATURES: &[MagicEntry] = &[
     MagicEntry {
         name: "PNG",
         category: "image",
+        offset: 0,
         bytes: b"\x89PNG\r\n\x1a\n",
+    },
+    MagicEntry {
+        name: "JPEG",
+        category: "image",
+        offset: 0,
+        bytes: b"\xff\xd8\xff",
+    },
+    MagicEntry {
+        name: "GIF87a",
+        category: "image",
+        offset: 0,
+        bytes: b"GIF87a",
+    },
+    MagicEntry {
+        name: "GIF89a",
+        category: "image",
+        offset: 0,
+        bytes: b"GIF89a",
+    },
+    MagicEntry {
+        name: "BMP",
+        category: "image",
+        offset: 0,
+        bytes: b"BM",
     },
     MagicEntry {
         name: "ZIP",
         category: "archive",
+        offset: 0,
         bytes: b"PK\x03\x04",
     },
     MagicEntry {
         name: "RIFF",
         category: "multimedia-container",
+        offset: 0,
         bytes: b"RIFF",
+    },
+    MagicEntry {
+        name: "OGG",
+        category: "multimedia-container",
+        offset: 0,
+        bytes: b"OggS",
+    },
+    MagicEntry {
+        name: "FLAC",
+        category: "audio",
+        offset: 0,
+        bytes: b"fLaC",
     },
     MagicEntry {
         name: "PDF",
         category: "document",
+        offset: 0,
         bytes: b"%PDF-",
     },
     MagicEntry {
         name: "WASM",
         category: "bytecode",
+        offset: 0,
         bytes: b"\x00asm",
     },
     MagicEntry {
         name: "ELF",
         category: "executable",
+        offset: 0,
         bytes: b"\x7fELF",
     },
     MagicEntry {
         name: "PE/MZ",
         category: "executable",
+        offset: 0,
         bytes: b"MZ",
     },
     MagicEntry {
         name: "SQLite3",
         category: "database",
+        offset: 0,
         bytes: b"SQLite format 3\x00",
     },
     MagicEntry {
         name: "GZIP",
         category: "compressed",
+        offset: 0,
         bytes: b"\x1f\x8b",
     },
     MagicEntry {
         name: "ZSTD",
         category: "compressed",
+        offset: 0,
         bytes: b"\x28\xb5\x2f\xfd",
+    },
+    MagicEntry {
+        name: "TAR (ustar)",
+        category: "archive",
+        offset: 257,
+        bytes: b"ustar",
+    },
+    MagicEntry {
+        name: "MBR/x86 Boot Sector",
+        category: "disk-boot-sector",
+        offset: 510,
+        bytes: b"\x55\xaa",
+    },
+    MagicEntry {
+        name: "ISO-9660",
+        category: "disk-image",
+        offset: 32769,
+        bytes: b"CD001",
     },
 ];
 
-/// Detects well-known public signatures at offset 0 and lightweight text formats.
+/// Detects well-known public signatures at fixed offsets and lightweight text formats.
 pub fn detect_signatures(data: &[u8]) -> Vec<SignatureMatch> {
     let mut matches = Vec::new();
     for entry in KNOWN_SIGNATURES {
-        if data.starts_with(entry.bytes) {
+        let Some(end) = entry.offset.checked_add(entry.bytes.len()) else {
+            continue;
+        };
+        if data.len() >= end && &data[entry.offset..end] == entry.bytes {
             matches.push(SignatureMatch {
                 name: entry.name.to_string(),
                 category: entry.category.to_string(),
-                offset: 0,
+                offset: entry.offset,
                 magic_hex: encode_hex(entry.bytes),
             });
         }

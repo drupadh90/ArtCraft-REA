@@ -34,8 +34,8 @@ impl Default for InspectOptions {
     fn default() -> Self {
         Self {
             chunk_size: 4096,
-            min_string_len: 4,
-            max_strings: 64,
+            min_string_len: 3,
+            max_strings: 128,
             hex_head_bytes: 64,
             max_header_words: 32,
         }
@@ -251,5 +251,96 @@ mod tests {
         assert_eq!(dirty_report.findings[0].kind, "todo_macro");
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn infer_ground_truth_identical_differ_at_zero_diff_lengths_and_empty() {
+        // 1. Empty slice list -> error
+        assert!(matches!(
+            infer_schema_from_slices(&[]),
+            Err(InspectError::InvalidParameter(_))
+        ));
+
+        // 2. Empty buffers -> zero prefix, zero invariants
+        let empty_report = infer_schema_from_slices(&[&[], &[]]).unwrap();
+        assert_eq!(empty_report.min_size, 0);
+        assert_eq!(empty_report.max_size, 0);
+        assert_eq!(empty_report.common_prefix_len, 0);
+        assert!(empty_report.invariant_offsets.is_empty());
+
+        // 3. Identical buffers larger than 64 bytes -> full exact count
+        let identical = vec![0x4au8; 192];
+        let id_report = infer_schema_from_slices(&[&identical, &identical]).unwrap();
+        assert_eq!(id_report.common_prefix_len, 192);
+        assert_eq!(id_report.invariant_offsets.len(), 192);
+        assert_eq!(id_report.invariant_offsets[191], 191);
+
+        // 4. Differ at offset 0 -> common_prefix_len == 0, non-zero offsets still invariant
+        let mut diff0_a = vec![0xabu8; 100];
+        let mut diff0_b = vec![0xabu8; 100];
+        diff0_a[0] = 0x11;
+        diff0_b[0] = 0x22;
+        let diff0_report = infer_schema_from_slices(&[&diff0_a, &diff0_b]).unwrap();
+        assert_eq!(diff0_report.common_prefix_len, 0);
+        assert_eq!(diff0_report.invariant_offsets.len(), 99);
+        assert_eq!(diff0_report.invariant_offsets[0], 1);
+
+        // 5. Different lengths with 84-byte prefix and 4519 invariant offsets (regression for 64B cap)
+        let img_a = vec![0x5au8; 5000];
+        let mut img_b = vec![0x5au8; 6000];
+        for i in 84..(84 + 481) {
+            img_b[i] ^= 0xff;
+        }
+        // Remaining 5000 - 481 = 4519 invariant offsets in [0..5000), prefix = 84
+        let multi_report = infer_schema_from_slices(&[&img_a, &img_b]).unwrap();
+        assert_eq!(multi_report.min_size, 5000);
+        assert_eq!(multi_report.max_size, 6000);
+        assert_eq!(multi_report.common_prefix_len, 84);
+        assert_eq!(multi_report.invariant_offsets.len(), 4519);
+    }
+
+    #[test]
+    fn detects_boot_sector_tar_short_strings_and_scan_pattern_modes() {
+        let mut sector = vec![0u8; 512];
+        sector[510] = 0x55;
+        sector[511] = 0xaa;
+        sector[257..262].copy_from_slice(b"ustar");
+        sector[10..13].copy_from_slice(b"cat");
+        sector[20..23].copy_from_slice(b"ver");
+        sector[30..32].copy_from_slice(b"ls");
+
+        let pkt_default = inspect_bytes(&sector, InspectOptions::default());
+        assert!(pkt_default
+            .detected_signatures
+            .iter()
+            .any(|s| s.name == "MBR/x86 Boot Sector" && s.offset == 510));
+        assert!(pkt_default
+            .detected_signatures
+            .iter()
+            .any(|s| s.name == "TAR (ustar)" && s.offset == 257));
+        assert!(pkt_default.ascii_strings.iter().any(|s| s.value == "cat"));
+        assert!(pkt_default.ascii_strings.iter().any(|s| s.value == "ver"));
+
+        let mut opts2 = InspectOptions::default();
+        opts2.min_string_len = 2;
+        let pkt_min2 = inspect_bytes(&sector, opts2);
+        assert!(pkt_min2.ascii_strings.iter().any(|s| s.value == "ls"));
+
+        let hits = crate::scanner::scan_pattern(&sector, "ascii:ustar", 8).unwrap();
+        assert_eq!(hits.hit_count, 1);
+        assert_eq!(hits.hits[0].offset, 257);
+
+        let err = crate::scanner::scan_pattern(&sector, "invalid_ascii", 8).unwrap_err();
+        assert!(err.to_string().contains("--ascii"));
+    }
+
+    #[test]
+    fn diff_json_always_includes_scalar_candidates_key() {
+        let left = vec![b'A'; 20];
+        let mut right = vec![b'B'; 24];
+        right[..8].copy_from_slice(&left[..8]);
+        let report = diff_bytes(&left, &right, 16);
+        let serialized = serde_json::to_string(&report).unwrap();
+        assert!(serialized.contains("\"scalar_candidates\""));
     }
 }

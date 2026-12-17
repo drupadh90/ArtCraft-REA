@@ -80,17 +80,16 @@ pub fn infer_schema_from_slices(samples: &[&[u8]]) -> Result<SchemaInferenceRepo
     let min_size = samples.iter().map(|s| s.len()).min().unwrap_or(0);
     let max_size = samples.iter().map(|s| s.len()).max().unwrap_or(0);
 
-    let inspect_limit = min_size.min(64);
-    let mut invariant_offsets = Vec::new();
-    for idx in 0..inspect_limit {
-        let first = samples[0][idx];
-        if samples.iter().all(|s| s[idx] == first) {
-            invariant_offsets.push(idx);
-        }
-    }
+    // Scan the entire shared overlap [0..min_size] rather than capping at 64 bytes.
+    let invariant_offsets: Vec<usize> = (0..min_size)
+        .filter(|&idx| {
+            let first = samples[0][idx];
+            samples.iter().all(|s| s[idx] == first)
+        })
+        .collect();
 
     let mut common_prefix_len = 0usize;
-    for idx in 0..inspect_limit {
+    for idx in 0..min_size {
         let first = samples[0][idx];
         if samples.iter().all(|s| s[idx] == first) {
             common_prefix_len += 1;
@@ -99,15 +98,17 @@ pub fn infer_schema_from_slices(samples: &[&[u8]]) -> Result<SchemaInferenceRepo
         }
     }
 
-    let prefix_bytes = &samples[0][..common_prefix_len];
+    // Cap serialized prefix preview at 4096 bytes while keeping `common_prefix_len` exact.
+    let prefix_bytes = &samples[0][..common_prefix_len.min(4096)];
     let common_prefix_hex = encode_hex(prefix_bytes);
     let common_prefix_ascii = prefix_bytes
         .iter()
         .map(|&b| if is_printable_ascii(b) { b as char } else { '.' })
         .collect();
 
-    let length_hypotheses = detect_length_fields(samples, min_size.min(64));
-    let tlv_hypotheses = detect_tlv_layouts(samples, min_size.min(64));
+    // Header/container heuristic scan limits (experimental: verify via diff + read).
+    let length_hypotheses = detect_length_fields(samples, min_size.min(4096));
+    let tlv_hypotheses = detect_tlv_layouts(samples, min_size.min(512));
 
     Ok(SchemaInferenceReport {
         sample_count: samples.len(),

@@ -156,7 +156,7 @@ def inspect_artifact(
     input_path: Path,
     out_path: Path | None = None,
     chunk_size: int = 4096,
-    min_string: int = 4,
+    min_string: int = 3,
     hex_bytes: int = 64,
     paths: RepoPaths | None = None,
 ) -> dict[str, Any]:
