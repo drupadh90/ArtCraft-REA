@@ -1,6 +1,6 @@
 //! CLI wrapper for `re-inspect`.
 
-use re_inspect::audit::audit_rust_crate;
+use re_inspect::audit::{audit_rust_crate, similarity_audit_crate, SimilarityAuditConfig};
 use re_inspect::bench::benchmark_file;
 use re_inspect::diff::diff_files;
 use re_inspect::header::{read_value_at, OffsetReadKind};
@@ -37,6 +37,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "diff" => cmd_diff(rest),
         "bench" => cmd_bench(rest),
         "audit-crate" => cmd_audit_crate(rest),
+        "similarity-audit" => cmd_similarity_audit(rest),
         other => Err(format!("unknown subcommand '{other}'. Run with --help").into()),
     }
 }
@@ -53,7 +54,8 @@ USAGE:
   re-inspect infer --inputs <file1> [<file2> ...] [--dir <directory>] [--out <json>]   (note: length_hypotheses/tlv_hypotheses are experimental heuristics; common_prefix_len and invariant_offsets are exact over 0..min_size)
   re-inspect diff --left <file1> --right <file2> [--max-regions 64] [--out <json>]
   re-inspect bench --input <file> [--iterations 10] [--out <json>]
-  re-inspect audit-crate --dir <crate_dir> [--out <json>]"
+  re-inspect audit-crate --dir <crate_dir> [--out <json>]
+  re-inspect similarity-audit --dir <crate_dir> [--brand <name>...] [--target-string <text>...] [--target-strings-file <path>] [--forbidden-hash <sha256>...] [--allow-interop <text>...] [--out <json>]"
     );
 }
 
@@ -173,6 +175,32 @@ fn cmd_bench(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 fn cmd_audit_crate(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let dir = require_arg(args, "--dir")?;
     let report = audit_rust_crate(dir)?;
+    write_or_print(&report, optional_arg(args, "--out").as_deref())?;
+    if !report.clean {
+        process::exit(2);
+    }
+    Ok(())
+}
+
+fn cmd_similarity_audit(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = require_arg(args, "--dir")?;
+    let mut forbidden_strings = collect_multi_after(args, "--target-string");
+    if let Some(file_path) = optional_arg(args, "--target-strings-file") {
+        let raw = fs::read_to_string(file_path)?;
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() && !trimmed.starts_with('#') {
+                forbidden_strings.push(trimmed.to_string());
+            }
+        }
+    }
+    let config = SimilarityAuditConfig {
+        target_brands: collect_multi_after(args, "--brand"),
+        forbidden_strings,
+        forbidden_asset_sha256: collect_multi_after(args, "--forbidden-hash"),
+        allowed_interop_strings: collect_multi_after(args, "--allow-interop"),
+    };
+    let report = similarity_audit_crate(dir, &config)?;
     write_or_print(&report, optional_arg(args, "--out").as_deref())?;
     if !report.clean {
         process::exit(2);

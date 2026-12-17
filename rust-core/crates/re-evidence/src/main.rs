@@ -1,8 +1,9 @@
 //! CLI wrapper for `re-evidence`.
 
 use re_evidence::{
-    merge_ledgers, ByteRange, ConfidenceLevel, EvidenceEntry, EvidenceError, EvidenceLedger,
-    ImpactLevel, LimitationEntry, SourceType,
+    merge_ledgers, ByteRange, CleanRoomProvenance, ConfidenceLevel, EvidenceEntry, EvidenceError,
+    EvidenceLedger, ImpactLevel, InteropJustification, LimitationEntry, ProvenanceEvent,
+    SourceType,
 };
 use std::env;
 use std::fs;
@@ -34,6 +35,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "diff" => cmd_diff(rest),
         "merge" => cmd_merge(rest),
         "report" => cmd_report(rest),
+        "set-provenance" => cmd_set_provenance(rest),
+        "log-phase" => cmd_log_phase(rest),
+        "add-interop" => cmd_add_interop(rest),
         other => Err(format!("unknown subcommand '{other}'. Run with --help").into()),
     }
 }
@@ -58,7 +62,15 @@ USAGE:
   re-evidence snapshot --ledger <ledger.json> --out <snapshot.json>
   re-evidence diff --left <old_ledger.json> --right <new_ledger.json> [--out <diff.json>]
   re-evidence merge --ledgers <a.json> [<b.json> ...] --project <name> --domain <domain> --out <merged.json>
-  re-evidence report --ledger <ledger.json> [--format markdown|json]"
+  re-evidence report --ledger <ledger.json> [--format markdown|json]
+  re-evidence set-provenance --ledger <ledger.json> --observer <id> [--builder <id>]
+                             --mode <separate_agents|logged_phases> [--spec-sha256 <hex>]
+                             [--builder-only-spec <true|false>] [--handoff-notes <text>]
+                             [--transform-notes <text>]
+  re-evidence log-phase --ledger <ledger.json> --phase <name> --role <role> --actor <id>
+                        [--input-ref <ref>...] [--output-ref <ref>...] [--timestamp <utc>]
+                        --notes <text>
+  re-evidence add-interop --ledger <ledger.json> --artifact <text> --reason <text> [--evidence <EV-001>]"
     );
 }
 
@@ -242,6 +254,138 @@ fn cmd_report(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         "json" => println!("{}", serde_json::to_string_pretty(&ledger.canonicalize())?),
         other => return Err(format!("unsupported --format '{other}'").into()),
     }
+    Ok(())
+}
+
+fn cmd_set_provenance(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let ledger_path = require_arg(args, "--ledger")?;
+    let observer_id = require_arg(args, "--observer")?;
+    let builder_id = optional_arg(args, "--builder");
+    let separation_mode = optional_arg(args, "--mode").unwrap_or_else(|| "logged_phases".to_string());
+    let spec_md_sha256 = optional_arg(args, "--spec-sha256");
+    let builder_received_only_spec = optional_arg(args, "--builder-only-spec")
+        .map(|s| s.parse::<bool>())
+        .transpose()?;
+    let handoff_notes = optional_arg(args, "--handoff-notes");
+    let transformation_notes = optional_arg(args, "--transform-notes");
+
+    let mut ledger = EvidenceLedger::load(&ledger_path)?;
+    let existing = ledger.provenance.take();
+    let updated = match existing {
+        Some(mut prov) => {
+            prov.observer_id = observer_id;
+            if builder_id.is_some() {
+                prov.builder_id = builder_id;
+            }
+            prov.separation_mode = separation_mode;
+            if spec_md_sha256.is_some() {
+                prov.spec_md_sha256 = spec_md_sha256;
+            }
+            if builder_received_only_spec.is_some() {
+                prov.builder_received_only_spec = builder_received_only_spec;
+            }
+            if let Some(h) = handoff_notes {
+                prov.handoff_notes = h;
+            }
+            if let Some(t) = transformation_notes {
+                prov.transformation_notes = t;
+            }
+            prov
+        }
+        None => CleanRoomProvenance {
+            observer_id,
+            builder_id,
+            separation_mode,
+            spec_md_sha256,
+            builder_received_only_spec,
+            handoff_notes: handoff_notes.unwrap_or_default(),
+            transformation_notes: transformation_notes.unwrap_or_default(),
+            interop_justifications: Vec::new(),
+            phase_log: Vec::new(),
+        },
+    };
+    ledger.provenance = Some(updated);
+
+    let report = ledger.validate();
+    if !report.valid {
+        return Err(Box::new(EvidenceError::Validation(report.errors)));
+    }
+    ledger.save(&ledger_path)?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+fn cmd_log_phase(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let ledger_path = require_arg(args, "--ledger")?;
+    let phase = require_arg(args, "--phase")?;
+    let role = require_arg(args, "--role")?;
+    let actor_id = require_arg(args, "--actor")?;
+    let notes = require_arg(args, "--notes")?;
+    let input_refs = collect_args(args, "--input-ref");
+    let output_refs = collect_args(args, "--output-ref");
+    let recorded_at_utc = optional_arg(args, "--timestamp");
+
+    let mut ledger = EvidenceLedger::load(&ledger_path)?;
+    let prov = ledger.provenance.get_or_insert_with(|| CleanRoomProvenance {
+        observer_id: actor_id.clone(),
+        builder_id: None,
+        separation_mode: "logged_phases".to_string(),
+        spec_md_sha256: None,
+        builder_received_only_spec: None,
+        handoff_notes: String::new(),
+        transformation_notes: String::new(),
+        interop_justifications: Vec::new(),
+        phase_log: Vec::new(),
+    });
+    prov.phase_log.push(ProvenanceEvent {
+        phase,
+        role,
+        actor_id,
+        input_refs,
+        output_refs,
+        recorded_at_utc,
+        notes,
+    });
+
+    let report = ledger.validate();
+    if !report.valid {
+        return Err(Box::new(EvidenceError::Validation(report.errors)));
+    }
+    ledger.save(&ledger_path)?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+fn cmd_add_interop(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let ledger_path = require_arg(args, "--ledger")?;
+    let artifact_or_constant = require_arg(args, "--artifact")?;
+    let reason = require_arg(args, "--reason")?;
+    let evidence_id = optional_arg(args, "--evidence");
+
+    let mut ledger = EvidenceLedger::load(&ledger_path)?;
+    let prov = ledger.provenance.get_or_insert_with(|| CleanRoomProvenance {
+        observer_id: "observer".to_string(),
+        builder_id: None,
+        separation_mode: "logged_phases".to_string(),
+        spec_md_sha256: None,
+        builder_received_only_spec: None,
+        handoff_notes: String::new(),
+        transformation_notes: String::new(),
+        interop_justifications: Vec::new(),
+        phase_log: Vec::new(),
+    });
+    prov.interop_justifications.push(InteropJustification {
+        artifact_or_constant,
+        reason,
+        evidence_id,
+    });
+
+    let report = ledger.validate();
+    if !report.valid {
+        return Err(Box::new(EvidenceError::Validation(report.errors)));
+    }
+    ledger.save(&ledger_path)?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }
 

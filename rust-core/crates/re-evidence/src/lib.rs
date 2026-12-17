@@ -243,6 +243,52 @@ pub struct LimitationEntry {
     pub mitigation: String,
 }
 
+/// Justified functional interoperability fact preserved across the clean-room wall.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InteropJustification {
+    pub artifact_or_constant: String,
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_id: Option<String>,
+}
+
+/// Logged phase transition proving observer/builder clean-room separation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProvenanceEvent {
+    pub phase: String,
+    pub role: String,
+    pub actor_id: String,
+    #[serde(default)]
+    pub input_refs: Vec<String>,
+    #[serde(default)]
+    pub output_refs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded_at_utc: Option<String>,
+    pub notes: String,
+}
+
+/// Clean-room Observer / Builder separation & transformation provenance record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CleanRoomProvenance {
+    pub observer_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builder_id: Option<String>,
+    /// Either `"separate_agents"` or `"logged_phases"`.
+    pub separation_mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec_md_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builder_received_only_spec: Option<bool>,
+    #[serde(default)]
+    pub handoff_notes: String,
+    #[serde(default)]
+    pub transformation_notes: String,
+    #[serde(default)]
+    pub interop_justifications: Vec<InteropJustification>,
+    #[serde(default)]
+    pub phase_log: Vec<ProvenanceEvent>,
+}
+
 /// Top-level clean-room evidence manifest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceLedger {
@@ -250,6 +296,8 @@ pub struct EvidenceLedger {
     pub project_name: String,
     pub target_domain: String,
     pub clean_room: CleanRoomGuard,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<CleanRoomProvenance>,
     #[serde(default)]
     pub entries: Vec<EvidenceEntry>,
     #[serde(default)]
@@ -317,6 +365,7 @@ impl EvidenceLedger {
             project_name: project_name.into(),
             target_domain: target_domain.into(),
             clean_room: CleanRoomGuard::enforced(),
+            provenance: None,
             entries: Vec::new(),
             limitations: Vec::new(),
             unknowns: Vec::new(),
@@ -595,6 +644,70 @@ impl EvidenceLedger {
             }
         }
 
+        if let Some(prov) = &self.provenance {
+            if prov.observer_id.trim().is_empty() {
+                errors.push("provenance.observer_id must not be empty".to_string());
+            }
+            if prov.separation_mode != "separate_agents" && prov.separation_mode != "logged_phases" {
+                errors.push(format!(
+                    "provenance.separation_mode '{}' must be 'separate_agents' or 'logged_phases'",
+                    prov.separation_mode
+                ));
+            }
+            if let Some(builder) = &prov.builder_id {
+                if builder.trim().is_empty() {
+                    errors.push("provenance.builder_id must not be empty when provided".to_string());
+                } else if prov.separation_mode == "separate_agents"
+                    && builder.trim() == prov.observer_id.trim()
+                {
+                    errors.push(
+                        "provenance.separation_mode='separate_agents' requires distinct observer_id and builder_id"
+                            .to_string(),
+                    );
+                }
+            }
+            if let Some(spec_sha) = &prov.spec_md_sha256 {
+                if !is_valid_sha256_hex(spec_sha) {
+                    errors.push(format!(
+                        "provenance.spec_md_sha256 '{}' must be 64 lowercase hex chars",
+                        spec_sha
+                    ));
+                }
+            }
+            if prov.builder_received_only_spec == Some(false) {
+                errors.push(
+                    "provenance.builder_received_only_spec must not be false (builder may only read SPEC.md / SpecManifest)"
+                        .to_string(),
+                );
+            }
+            for item in &prov.interop_justifications {
+                if item.artifact_or_constant.trim().is_empty() || item.reason.trim().is_empty() {
+                    errors.push(
+                        "provenance.interop_justifications items require non-empty artifact_or_constant and reason"
+                            .to_string(),
+                    );
+                }
+                if let Some(ev_id) = &item.evidence_id {
+                    if !seen_evidence.contains(ev_id) {
+                        errors.push(format!(
+                            "provenance interop justification '{}' references unknown evidence_id '{}'",
+                            item.artifact_or_constant, ev_id
+                        ));
+                    }
+                }
+            }
+            for ev in &prov.phase_log {
+                if ev.phase.trim().is_empty() || ev.role.trim().is_empty() || ev.actor_id.trim().is_empty() {
+                    errors.push("provenance.phase_log entries require non-empty phase, role, and actor_id".to_string());
+                }
+            }
+        } else {
+            warnings.push(
+                "Clean-room observer/builder provenance not yet recorded (run `re-evidence set-provenance`)"
+                    .to_string(),
+            );
+        }
+
         let unknown_count = self.all_unknowns().len();
         let valid = errors.is_empty();
         let strict_ready = valid
@@ -757,6 +870,53 @@ impl EvidenceLedger {
             report.blocking_limitation_count
         ));
 
+        if let Some(prov) = &canonical.provenance {
+            out.push_str("## Clean-Room Observer / Builder Provenance\n\n");
+            out.push_str(&format!("- **Separation Mode**: `{}`\n", prov.separation_mode));
+            out.push_str(&format!("- **Observer**: `{}`\n", escape_md(&prov.observer_id)));
+            if let Some(builder) = &prov.builder_id {
+                out.push_str(&format!("- **Builder**: `{}`\n", escape_md(builder)));
+            }
+            if let Some(sha) = &prov.spec_md_sha256 {
+                out.push_str(&format!("- **SPEC SHA-256**: `{sha}`\n"));
+            }
+            if let Some(only_spec) = prov.builder_received_only_spec {
+                out.push_str(&format!("- **Builder Received Only Spec**: `{only_spec}`\n"));
+            }
+            if !prov.handoff_notes.trim().is_empty() {
+                out.push_str(&format!("- **Handoff Notes**: {}\n", escape_md(&prov.handoff_notes)));
+            }
+            if !prov.transformation_notes.trim().is_empty() {
+                out.push_str(&format!(
+                    "- **Transformation Notes**: {}\n",
+                    escape_md(&prov.transformation_notes)
+                ));
+            }
+            if !prov.interop_justifications.is_empty() {
+                out.push_str("- **Justified Interoperability Facts**:\n");
+                for item in &prov.interop_justifications {
+                    out.push_str(&format!(
+                        "  - `{}` — {}\n",
+                        escape_md(&item.artifact_or_constant),
+                        escape_md(&item.reason)
+                    ));
+                }
+            }
+            if !prov.phase_log.is_empty() {
+                out.push_str("- **Logged Phases**:\n");
+                for ev in &prov.phase_log {
+                    out.push_str(&format!(
+                        "  - `{}` (`{}` / `{}`): {}\n",
+                        escape_md(&ev.phase),
+                        escape_md(&ev.role),
+                        escape_md(&ev.actor_id),
+                        escape_md(&ev.notes)
+                    ));
+                }
+            }
+            out.push('\n');
+        }
+
         out.push_str("## Evidence Entries\n\n");
         if canonical.entries.is_empty() {
             out.push_str("_No evidence entries recorded._\n\n");
@@ -905,7 +1065,34 @@ pub fn merge_ledgers(
             }
         }
 
-        id_maps.push(map);
+        id_maps.push(map.clone());
+
+        if let Some(src_prov) = &ledger.provenance {
+            let dst = merged.provenance.get_or_insert_with(|| CleanRoomProvenance {
+                observer_id: src_prov.observer_id.clone(),
+                builder_id: src_prov.builder_id.clone(),
+                separation_mode: "logged_phases".to_string(),
+                spec_md_sha256: src_prov.spec_md_sha256.clone(),
+                builder_received_only_spec: src_prov.builder_received_only_spec,
+                handoff_notes: src_prov.handoff_notes.clone(),
+                transformation_notes: src_prov.transformation_notes.clone(),
+                interop_justifications: Vec::new(),
+                phase_log: Vec::new(),
+            });
+            for ij in &src_prov.interop_justifications {
+                let mut mapped = ij.clone();
+                mapped.evidence_id = mapped
+                    .evidence_id
+                    .as_ref()
+                    .and_then(|old| map.get(old).cloned());
+                if !dst.interop_justifications.contains(&mapped) {
+                    dst.interop_justifications.push(mapped);
+                }
+            }
+            for ev in &src_prov.phase_log {
+                dst.phase_log.push(ev.clone());
+            }
+        }
     }
 
     Ok(MergedLedgerResult {
@@ -1122,5 +1309,51 @@ mod tests {
         assert_eq!(merged.id_maps[0].get("EV-001").unwrap(), "EV-T1-001");
         assert_eq!(merged.id_maps[1].get("EV-001").unwrap(), "EV-T2-001");
         assert!(merged.ledger.validate().strict_ready);
+    }
+
+    #[test]
+    fn validates_observer_builder_provenance_and_interop_justifications() {
+        let mut ledger = EvidenceLedger::new("os-clean", "disk-image");
+        ledger
+            .add_entry(sample_entry("EV-001", ConfidenceLevel::High))
+            .unwrap();
+        ledger.provenance = Some(CleanRoomProvenance {
+            observer_id: "observer-agent".to_string(),
+            builder_id: Some("observer-agent".to_string()),
+            separation_mode: "separate_agents".to_string(),
+            spec_md_sha256: Some("a".repeat(64)),
+            builder_received_only_spec: Some(true),
+            handoff_notes: "SPEC.md handoff".to_string(),
+            transformation_notes: "Renamed CLI and rewritten help copy".to_string(),
+            interop_justifications: vec![InteropJustification {
+                artifact_or_constant: "55aa".to_string(),
+                reason: "Standard x86 MBR boot sector signature at offset 510".to_string(),
+                evidence_id: Some("EV-001".to_string()),
+            }],
+            phase_log: vec![ProvenanceEvent {
+                phase: "observer".to_string(),
+                role: "observer".to_string(),
+                actor_id: "observer-agent".to_string(),
+                input_refs: vec!["sample_a.img".to_string()],
+                output_refs: vec!["SPEC.md".to_string()],
+                recorded_at_utc: None,
+                notes: "Observed layout without decompilation".to_string(),
+            }],
+        });
+
+        let invalid = ledger.validate();
+        assert!(!invalid.valid);
+        assert!(invalid
+            .errors
+            .iter()
+            .any(|e| e.contains("distinct observer_id and builder_id")));
+
+        ledger.provenance.as_mut().unwrap().builder_id = Some("builder-agent".to_string());
+        let valid = ledger.validate();
+        assert!(valid.valid);
+        assert!(valid.strict_ready);
+        let md = ledger.render_markdown();
+        assert!(md.contains("Clean-Room Observer / Builder Provenance"));
+        assert!(md.contains("55aa"));
     }
 }

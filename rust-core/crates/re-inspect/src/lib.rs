@@ -343,4 +343,83 @@ mod tests {
         let serialized = serde_json::to_string(&report).unwrap();
         assert!(serialized.contains("\"scalar_candidates\""));
     }
+
+    #[test]
+    fn audit_flags_descriptor_only_stubs_and_similarity_violations() {
+        use crate::audit::{audit_rust_crate, similarity_audit_crate, SimilarityAuditConfig};
+        use sha2::{Digest, Sha256};
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("artcraft-sim-audit-{nanos}"));
+        let src = root.join("src");
+        let assets = root.join("assets");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&assets).unwrap();
+
+        fs::write(
+            src.join("capabilities.rs"),
+            "pub struct CapabilityDescriptor;\npub fn parse_descriptor() -> CapabilityDescriptor { CapabilityDescriptor }\n",
+        )
+        .unwrap();
+        let stub_report = audit_rust_crate(&root).unwrap();
+        assert!(!stub_report.clean);
+        assert!(stub_report
+            .findings
+            .iter()
+            .any(|f| f.kind == "descriptor_only_stub"));
+
+        fs::write(
+            src.join("capabilities.rs"),
+            "pub fn parse_descriptor() -> &'static str { \"ok\" }\npub fn execute_capability(name: &str) -> bool { name == \"VendorOS\" }\n",
+        )
+        .unwrap();
+        let copied_icon = b"fake-proprietary-icon-bytes";
+        fs::write(assets.join("logo.png"), copied_icon).unwrap();
+        let forbidden_hash = format!("{:x}", Sha256::digest(copied_icon));
+        fs::write(
+            root.join("README.md"),
+            "# CleanOS\n\nUnofficial clean-room reimplementation, not affiliated with VendorOS.\n",
+        )
+        .unwrap();
+
+        let sim_fail = similarity_audit_crate(
+            &root,
+            &SimilarityAuditConfig {
+                target_brands: vec!["VendorOS".to_string()],
+                forbidden_strings: vec!["PFRM".to_string()],
+                forbidden_asset_sha256: vec![forbidden_hash],
+                allowed_interop_strings: vec!["PFRM".to_string()],
+            },
+        )
+        .unwrap();
+        assert!(!sim_fail.clean);
+        assert!(sim_fail.findings.iter().any(|f| f.kind == "target_brand_leak"));
+        assert!(sim_fail.findings.iter().any(|f| f.kind == "copied_asset_hash"));
+
+        // Verify disclaimer line in README.md is exempted and justified interop constant is exempted.
+        fs::write(
+            src.join("capabilities.rs"),
+            "pub fn execute_capability(name: &str) -> bool { name == \"PFRM\" }\n",
+        )
+        .unwrap();
+        fs::remove_file(assets.join("logo.png")).unwrap();
+        let sim_ok = similarity_audit_crate(
+            &root,
+            &SimilarityAuditConfig {
+                target_brands: vec!["VendorOS".to_string()],
+                forbidden_strings: vec!["PFRM".to_string()],
+                forbidden_asset_sha256: vec![],
+                allowed_interop_strings: vec!["PFRM".to_string()],
+            },
+        )
+        .unwrap();
+        assert!(sim_ok.clean);
+        assert_eq!(sim_ok.exempted_interop_hits.len(), 1);
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }
