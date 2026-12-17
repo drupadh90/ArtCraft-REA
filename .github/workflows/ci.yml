@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feat/*"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  rust-and-python-ci:
+    name: Build, Test & Smoke Verification (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Check rust-core workspace
+        run: cargo check --manifest-path rust-core/Cargo.toml --all-targets
+
+      - name: Test rust-core workspace
+        run: cargo test --manifest-path rust-core/Cargo.toml --workspace
+
+      - name: Test pulseframe-rs example crate
+        run: cargo test --manifest-path examples/pulseframe-rs/Cargo.toml
+
+      - name: Test studio-blend-rs example crate
+        run: cargo test --manifest-path examples/studio-blend-rs/Cargo.toml
+
+      - name: Test python-bridge & end-to-end smoke + preview verification
+        shell: bash
+        run: |
+          PYTHONPATH=python-bridge/src python -m unittest discover -s python-bridge/tests -v
+          PYTHONPATH=python-bridge/src python -m artcraft_rea smoke --workdir .artcraft-ci-smoke
