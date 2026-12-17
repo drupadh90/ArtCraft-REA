@@ -1,0 +1,297 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "blend_sources": {
+      "type": "array"
+    },
+    "capabilities": {
+      "type": "array"
+    },
+    "clean_room": {
+      "properties": {
+        "clean_room_only": {
+          "const": true
+        },
+        "no_drm_bypass": {
+          "const": true
+        },
+        "no_proprietary_source": {
+          "const": true
+        },
+        "zero_telemetry": {
+          "const": true
+        }
+      },
+      "required": [
+        "clean_room_only",
+        "no_proprietary_source",
+        "no_drm_bypass",
+        "zero_telemetry"
+      ],
+      "type": "object"
+    },
+    "crate_kind": {
+      "enum": [
+        "library",
+        "cli",
+        "library_and_cli",
+        "web_app"
+      ],
+      "type": "string"
+    },
+    "crate_name": {
+      "pattern": "^[a-z][a-z0-9_-]*$",
+      "type": "string"
+    },
+    "custom_features": {
+      "type": "array"
+    },
+    "description": {
+      "type": "string"
+    },
+    "evidence_ledger_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "format": {
+      "properties": {
+        "endianness": {
+          "enum": [
+            "little",
+            "big"
+          ],
+          "type": "string"
+        },
+        "entry_tables": {
+          "type": "array"
+        },
+        "expected_chunk_count_field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expected_total_size_field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "flag_bits": {
+          "type": "array"
+        },
+        "format_name": {
+          "type": "string"
+        },
+        "has_chunks": {
+          "type": "boolean"
+        },
+        "header_fields": {
+          "items": {
+            "properties": {
+              "byte_len": {
+                "description": "Required when kind is 'bytes'",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "description": {
+                "type": "string"
+              },
+              "endianness": {
+                "enum": [
+                  "little",
+                  "big"
+                ],
+                "type": "string"
+              },
+              "evidence_id": {
+                "pattern": "^EV-[A-Za-z0-9_-]+$",
+                "type": "string"
+              },
+              "expected_const": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "enum": [
+                  "u8",
+                  "u16",
+                  "u32",
+                  "u64",
+                  "four_cc",
+                  "bytes",
+                  "null_string",
+                  "len_string_u8",
+                  "len_string_u16",
+                  "len_string_u32"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "description": "Valid snake_case Rust identifier",
+                "type": "string"
+              },
+              "offset": {
+                "description": "Optional explicit byte offset to seek to before reading",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name",
+              "kind",
+              "description",
+              "evidence_id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "header_offset": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "magic_ascii": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "magic_hex": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "magic_offset": {
+          "default": 0,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "nested_regions": {
+          "type": "array"
+        },
+        "signature_checks": {
+          "type": "array"
+        },
+        "string_tables": {
+          "type": "array"
+        }
+      },
+      "required": [
+        "format_name",
+        "endianness"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "preview": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "required_evidence_ids": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "sample_fixtures": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "spec_version": {
+      "const": "1.0"
+    },
+    "state_machine": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "transformation": {
+      "properties": {
+        "allowed_interop_constants": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "clean_room_product_name": {
+          "type": "string"
+        },
+        "excluded_target_brands": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "forbidden_asset_sha256": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "forbidden_target_strings": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "maturity_label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "original_target_name": {
+          "type": "string"
+        },
+        "workflow_coverage_pct": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "original_target_name",
+        "clean_room_product_name"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "unknowns": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "use_rayon": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "spec_version",
+    "crate_name",
+    "crate_kind",
+    "description",
+    "clean_room"
+  ],
+  "title": "ArtCraft-REA SpecManifest",
+  "type": "object"
+}

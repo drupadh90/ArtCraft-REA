@@ -1,8 +1,10 @@
 //! CLI wrapper for `re-codegen`.
 
 use re_codegen::blend::{blend_specs, BlendInput};
-use re_codegen::generate_crate;
-use re_codegen::spec::{CrateKind, CustomFeatureSpec, LocalhostPreviewSpec, SpecManifest};
+use re_codegen::generate_crate_with_base;
+use re_codegen::spec::{
+    spec_manifest_json_schema, CrateKind, CustomFeatureSpec, LocalhostPreviewSpec, SpecManifest,
+};
 use re_evidence::{merge_ledgers, EvidenceLedger};
 use std::env;
 use std::fs;
@@ -30,6 +32,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "validate-spec" => cmd_validate(rest),
         "generate" => cmd_generate(rest),
         "blend" => cmd_blend(rest),
+        "schema" => cmd_schema(rest),
         other => Err(format!("unknown subcommand '{other}'. Run with --help").into()),
     }
 }
@@ -46,7 +49,8 @@ USAGE:
                    --source <spec.json>[:cap1,cap2] [--source <spec2.json>[:cap3] ...]
                    [--ledger <a.json> ...] [--custom-features <custom.json>]
                    [--preview-title <title>] [--preview-port <u16>] [--preview-marker <text> ...]
-                   --out <blended_spec.json> [--merged-ledger <merged.json>]"
+                   --out <blended_spec.json> [--merged-ledger <merged.json>]
+  re-codegen schema [--out <spec.schema.json>]"
     );
 }
 
@@ -70,13 +74,28 @@ fn cmd_generate(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let out_dir = require_arg(args, "--out")?;
     let force = has_flag(args, "--force");
 
-    let spec = SpecManifest::load(spec_path)?;
+    let spec = SpecManifest::load(&spec_path)?;
     let ledger = optional_arg(args, "--ledger")
         .map(EvidenceLedger::load)
         .transpose()?;
 
-    let report = generate_crate(&spec, ledger.as_ref(), out_dir, force)?;
+    let spec_base = Path::new(&spec_path).parent();
+    let report = generate_crate_with_base(&spec, ledger.as_ref(), out_dir, force, spec_base)?;
     println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+fn cmd_schema(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let schema = serde_json::to_string_pretty(&spec_manifest_json_schema())?;
+    if let Some(out) = optional_arg(args, "--out") {
+        if let Some(parent) = Path::new(&out).parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+        fs::write(out, format!("{schema}\n"))?;
+    }
+    println!("{schema}");
     Ok(())
 }
 

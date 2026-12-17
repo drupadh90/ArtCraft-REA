@@ -55,6 +55,8 @@ pub fn blend_specs(
     let mut use_rayon = false;
     let mut format: Option<FormatSpec> = None;
     let mut state_machine: Option<StateMachineSpec> = None;
+    let mut sample_fixtures = Vec::new();
+    let mut seen_fixtures = HashSet::new();
 
     for (idx, input) in inputs.iter().enumerate() {
         let report = input.spec.validate(None);
@@ -124,7 +126,36 @@ pub fn blend_specs(
                     bit.evidence_id = map_one(&bit.evidence_id, id_map);
                     required_evidence_ids.insert(bit.evidence_id.clone());
                 }
+                for sig in &mut f.signature_checks {
+                    sig.evidence_id = map_one(&sig.evidence_id, id_map);
+                    required_evidence_ids.insert(sig.evidence_id.clone());
+                }
+                for region in &mut f.nested_regions {
+                    region.evidence_id = map_one(&region.evidence_id, id_map);
+                    required_evidence_ids.insert(region.evidence_id.clone());
+                    for rf in &mut region.fields {
+                        rf.evidence_id = map_one(&rf.evidence_id, id_map);
+                        required_evidence_ids.insert(rf.evidence_id.clone());
+                    }
+                }
+                for table in &mut f.entry_tables {
+                    table.evidence_id = map_one(&table.evidence_id, id_map);
+                    required_evidence_ids.insert(table.evidence_id.clone());
+                    for tf in &mut table.fields {
+                        tf.evidence_id = map_one(&tf.evidence_id, id_map);
+                        required_evidence_ids.insert(tf.evidence_id.clone());
+                    }
+                }
+                for st in &mut f.string_tables {
+                    st.evidence_id = map_one(&st.evidence_id, id_map);
+                    required_evidence_ids.insert(st.evidence_id.clone());
+                }
                 format = Some(f);
+            }
+            for fixture in &input.spec.sample_fixtures {
+                if seen_fixtures.insert(fixture.clone()) {
+                    sample_fixtures.push(fixture.clone());
+                }
             }
         }
 
@@ -190,6 +221,8 @@ pub fn blend_specs(
         capabilities,
         custom_features: custom_features.to_vec(),
         preview,
+        sample_fixtures,
+        transformation: inputs.first().and_then(|i| i.spec.transformation.clone()),
         unknowns,
     };
 

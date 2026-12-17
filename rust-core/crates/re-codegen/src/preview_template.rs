@@ -460,25 +460,36 @@ pub fn render_server_rs(spec: &SpecManifest, preview: &LocalhostPreviewSpec) -> 
 
     out.push_str("    let template = r#\"<!doctype html>\n");
     out.push_str("<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
+    out.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
     out.push_str(&format!("<title>{}</title>\n", escape_html_raw(&preview.title)));
     out.push_str("<style>\n");
-    out.push_str("body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; margin: 2rem; line-height: 1.5; }\n");
+    out.push_str("body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; margin: 1.25rem auto; max-width: 920px; padding: 0 1rem; line-height: 1.5; }\n");
     out.push_str(".card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 1rem 1.25rem; margin-bottom: 1rem; }\n");
-    out.push_str(".badge { display: inline-block; background: #065f46; color: #d1fae5; padding: 0.2rem 0.6rem; border-radius: 999px; font-size: 0.85rem; margin-right: 0.4rem; }\n");
-    out.push_str("button { background: #2563eb; color: #fff; border: none; border-radius: 6px; padding: 0.4rem 0.8rem; cursor: pointer; }\n");
+    out.push_str(".badge { display: inline-block; background: #065f46; color: #d1fae5; padding: 0.2rem 0.6rem; border-radius: 999px; font-size: 0.85rem; margin: 0.15rem 0.4rem 0.15rem 0; }\n");
+    out.push_str("button { background: #2563eb; color: #fff; border: none; border-radius: 6px; padding: 0.55rem 0.9rem; cursor: pointer; min-height: 40px; }\n");
+    out.push_str("table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }\n");
+    out.push_str("th, td { border-bottom: 1px solid #334155; text-align: left; padding: 0.45rem 0.5rem; }\n");
     out.push_str("pre { background: #020617; padding: 0.75rem; border-radius: 6px; overflow-x: auto; }\n");
     out.push_str("</style>\n</head>\n");
     out.push_str(&format!("<body data-theme=\"{}\">\n", escape_html_raw(theme)));
     out.push_str(&format!("<h1>{}</h1>\n", escape_html_raw(&preview.title)));
+    if let Some(trans) = &spec.transformation {
+        let mat = trans.maturity_label.as_deref().unwrap_or("alpha");
+        out.push_str(&format!(
+            "<p class=\"card\"><strong>Unofficial clean-room reimplementation</strong>, not affiliated with {}. Maturity: <code>{}</code></p>\n",
+            escape_html_raw(&trans.original_target_name),
+            escape_html_raw(mat)
+        ));
+    }
     out.push_str(&format!(
         "<p><span class=\"badge\">crate: {}</span> <span class=\"badge\">localhost:__PORT__</span> <span class=\"badge\">ZERO_TELEMETRY=__ZERO_TELEMETRY__</span> {}</p>\n",
         escape_html_raw(&spec.crate_name),
         markers_html
     ));
     out.push_str(&format!("<div class=\"card\"><h2>Blended Sources</h2><p>{}</p></div>\n", sources_text));
-    out.push_str("<div class=\"card\"><h2>Verified Capabilities</h2><ul>__CAPS__</ul></div>\n");
+    out.push_str("<div class=\"card\"><h2>Verified Capabilities (Claimed vs. Observed)</h2><ul>__CAPS__</ul></div>\n");
     out.push_str("<div class=\"card\"><h2>Custom Features</h2><ul>__FEATS__</ul><pre id=\"feature-output\">Ready.</pre></div>\n");
-    out.push_str("<div class=\"card\"><h2>Quarantined Unknowns</h2><ul>__UNKS__</ul></div>\n");
+    out.push_str("<div class=\"card\"><h2>Known Mistakes, Gaps &amp; Quarantined Unknowns</h2><ul>__UNKS__</ul></div>\n");
     out.push_str("<script>\nasync function runFeature(name) {\n");
     out.push_str("  const res = await fetch('/api/feature/' + name, { method: 'POST', body: 'ui-preview' });\n");
     out.push_str("  document.getElementById('feature-output').textContent = await res.text();\n");
