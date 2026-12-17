@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import difflib
+import html
 import json
 import re
 import struct
@@ -32,6 +34,7 @@ def init_project(
     paths: RepoPaths | None = None,
 ) -> dict[str, Any]:
     """Initializes a clean-room working directory with `evidence.json` and `scope.md`."""
+    out_dir = out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     ledger_path = out_dir / "evidence.json"
     _, ledger = run_rust_tool_json(
@@ -78,6 +81,7 @@ def add_evidence(
     paths: RepoPaths | None = None,
 ) -> dict[str, Any]:
     """Appends a validated evidence entry with falsification check and quarantined unknowns."""
+    ledger_path = ledger_path.resolve()
     args = [
         "add",
         "--ledger",
@@ -112,6 +116,102 @@ def add_evidence(
     return report
 
 
+def set_provenance(
+    ledger_path: Path,
+    observer_id: str,
+    builder_id: str | None = None,
+    separation_mode: str = "logged_phases",
+    spec_md_sha256: str | None = None,
+    builder_only_spec: bool | None = None,
+    handoff_notes: str | None = None,
+    transformation_notes: str | None = None,
+    paths: RepoPaths | None = None,
+) -> dict[str, Any]:
+    """Records observer/builder separation provenance on an existing `EvidenceLedger`."""
+    ledger_path = ledger_path.resolve()
+    args = [
+        "set-provenance",
+        "--ledger",
+        str(ledger_path),
+        "--observer",
+        observer_id,
+        "--mode",
+        separation_mode,
+    ]
+    if builder_id:
+        args.extend(["--builder", builder_id])
+    if spec_md_sha256:
+        args.extend(["--spec-sha256", spec_md_sha256])
+    if builder_only_spec is not None:
+        args.extend(["--builder-only-spec", "true" if builder_only_spec else "false"])
+    if handoff_notes is not None:
+        args.extend(["--handoff-notes", handoff_notes])
+    if transformation_notes is not None:
+        args.extend(["--transform-notes", transformation_notes])
+    _, report = run_rust_tool_json("re-evidence", args, paths=paths)
+    return report
+
+
+def log_phase(
+    ledger_path: Path,
+    phase: str,
+    role: str,
+    actor_id: str,
+    notes: str,
+    input_refs: list[str] | None = None,
+    output_refs: list[str] | None = None,
+    timestamp: str | None = None,
+    paths: RepoPaths | None = None,
+) -> dict[str, Any]:
+    """Appends a clean-room phase log event proving observer/builder separation."""
+    ledger_path = ledger_path.resolve()
+    args = [
+        "log-phase",
+        "--ledger",
+        str(ledger_path),
+        "--phase",
+        phase,
+        "--role",
+        role,
+        "--actor",
+        actor_id,
+        "--notes",
+        notes,
+    ]
+    for r in input_refs or []:
+        args.extend(["--input-ref", r])
+    for r in output_refs or []:
+        args.extend(["--output-ref", r])
+    if timestamp:
+        args.extend(["--timestamp", timestamp])
+    _, report = run_rust_tool_json("re-evidence", args, paths=paths)
+    return report
+
+
+def add_interop_justification(
+    ledger_path: Path,
+    artifact: str,
+    reason: str,
+    evidence_id: str | None = None,
+    paths: RepoPaths | None = None,
+) -> dict[str, Any]:
+    """Records a justified functional interoperability constant across the clean-room wall."""
+    ledger_path = ledger_path.resolve()
+    args = [
+        "add-interop",
+        "--ledger",
+        str(ledger_path),
+        "--artifact",
+        artifact,
+        "--reason",
+        reason,
+    ]
+    if evidence_id:
+        args.extend(["--evidence", evidence_id])
+    _, report = run_rust_tool_json("re-evidence", args, paths=paths)
+    return report
+
+
 def diff_ledgers(
     left_ledger: Path,
     right_ledger: Path,
@@ -119,9 +219,9 @@ def diff_ledgers(
     paths: RepoPaths | None = None,
 ) -> dict[str, Any]:
     """Compares two evidence ledgers via `re-evidence diff`."""
-    args = ["diff", "--left", str(left_ledger), "--right", str(right_ledger)]
+    args = ["diff", "--left", str(left_ledger.resolve()), "--right", str(right_ledger.resolve())]
     if out_path is not None:
-        args.extend(["--out", str(out_path)])
+        args.extend(["--out", str(out_path.resolve())])
     _, report = run_rust_tool_json("re-evidence", args, paths=paths)
     return report
 
@@ -134,7 +234,17 @@ def merge_ledgers(
     paths: RepoPaths | None = None,
 ) -> dict[str, Any]:
     """Merges multiple target evidence ledgers via `re-evidence merge`."""
-    args = ["merge", "--ledgers", *(str(p) for p in ledgers), "--project", project, "--domain", domain, "--out", str(out_path)]
+    args = [
+        "merge",
+        "--ledgers",
+        *(str(p.resolve()) for p in ledgers),
+        "--project",
+        project,
+        "--domain",
+        domain,
+        "--out",
+        str(out_path.resolve()),
+    ]
     _, report = run_rust_tool_json("re-evidence", args, paths=paths)
     return report
 
@@ -144,10 +254,38 @@ def audit_rust_crate(
     out_path: Path | None = None,
     paths: RepoPaths | None = None,
 ) -> dict[str, Any]:
-    """Audits a Rust crate for `todo!()`, `unimplemented!()`, or stub panics via `re-inspect audit-crate`."""
-    args = ["audit-crate", "--dir", str(crate_dir)]
+    """Audits a Rust crate for stubs (`todo!()`, `unimplemented!()`, descriptor-only stubs)."""
+    args = ["audit-crate", "--dir", str(crate_dir.resolve())]
     if out_path is not None:
-        args.extend(["--out", str(out_path)])
+        args.extend(["--out", str(out_path.resolve())])
+    _, report = run_rust_tool_json("re-inspect", args, paths=paths, allow_exit_codes=(0, 2))
+    return report
+
+
+def similarity_audit_crate(
+    crate_dir: Path,
+    brands: list[str] | None = None,
+    target_strings: list[str] | None = None,
+    target_strings_file: Path | None = None,
+    forbidden_hashes: list[str] | None = None,
+    allowed_interop: list[str] | None = None,
+    out_path: Path | None = None,
+    paths: RepoPaths | None = None,
+) -> dict[str, Any]:
+    """Scans a generated project for copied target strings, brand names, and asset hashes."""
+    args = ["similarity-audit", "--dir", str(crate_dir.resolve())]
+    for b in brands or []:
+        args.extend(["--brand", b])
+    for s in target_strings or []:
+        args.extend(["--target-string", s])
+    if target_strings_file is not None:
+        args.extend(["--target-strings-file", str(target_strings_file.resolve())])
+    for h in forbidden_hashes or []:
+        args.extend(["--forbidden-hash", h])
+    for a in allowed_interop or []:
+        args.extend(["--allow-interop", a])
+    if out_path is not None:
+        args.extend(["--out", str(out_path.resolve())])
     _, report = run_rust_tool_json("re-inspect", args, paths=paths, allow_exit_codes=(0, 2))
     return report
 
@@ -293,6 +431,7 @@ def validate_artifacts(
     paths: RepoPaths | None = None,
 ) -> dict[str, Any]:
     """Validates an evidence ledger and optional `SpecManifest`."""
+    ledger_path = ledger_path.resolve()
     ev_args = ["validate", "--ledger", str(ledger_path)]
     if strict:
         ev_args.append("--strict")
@@ -303,6 +442,7 @@ def validate_artifacts(
     spec_code = 0
     spec_report: dict[str, Any] | None = None
     if spec_path is not None:
+        spec_path = spec_path.resolve()
         spec_code, spec_report = run_rust_tool_json(
             "re-codegen",
             ["validate-spec", "--spec", str(spec_path), "--ledger", str(ledger_path)],
@@ -328,10 +468,22 @@ def snapshot_ledger(
     """Creates a deterministic SHA-256-sealed snapshot via `re-evidence snapshot`."""
     _, snap = run_rust_tool_json(
         "re-evidence",
-        ["snapshot", "--ledger", str(ledger_path), "--out", str(out_path)],
+        ["snapshot", "--ledger", str(ledger_path.resolve()), "--out", str(out_path.resolve())],
         paths=paths,
     )
     return snap
+
+
+def get_spec_schema(
+    out_path: Path | None = None,
+    paths: RepoPaths | None = None,
+) -> dict[str, Any]:
+    """Emits the Draft 2020-12 JSON Schema for `SpecManifest` via `re-codegen schema`."""
+    args = ["schema"]
+    if out_path is not None:
+        args.extend(["--out", str(out_path.resolve())])
+    _, schema = run_rust_tool_json("re-codegen", args, paths=paths)
+    return schema
 
 
 def generate_crate(
@@ -342,9 +494,9 @@ def generate_crate(
     paths: RepoPaths | None = None,
 ) -> dict[str, Any]:
     """Generates a 100% Rust target crate via `re-codegen generate`."""
-    args = ["generate", "--spec", str(spec_path), "--out", str(out_dir)]
+    args = ["generate", "--spec", str(spec_path.resolve()), "--out", str(out_dir.resolve())]
     if ledger_path is not None:
-        args.extend(["--ledger", str(ledger_path)])
+        args.extend(["--ledger", str(ledger_path.resolve())])
     if force:
         args.append("--force")
     _, report = run_rust_tool_json("re-codegen", args, paths=paths)
@@ -376,14 +528,19 @@ def blend_specs_cli(
         "--description",
         description,
         "--out",
-        str(out_spec),
+        str(out_spec.resolve()),
     ]
     for src in sources:
-        args.extend(["--source", src])
+        if ":" in src and not (len(src) >= 2 and src[1] == ":" and src.count(":") == 1):
+            split_idx = src.rfind(":")
+            spec_p = Path(src[:split_idx]).resolve()
+            args.extend(["--source", f"{spec_p}:{src[split_idx + 1:]}"])
+        else:
+            args.extend(["--source", str(Path(src).resolve())])
     for led in ledgers or []:
-        args.extend(["--ledger", str(led)])
+        args.extend(["--ledger", str(led.resolve())])
     if merged_ledger_out is not None:
-        args.extend(["--merged-ledger", str(merged_ledger_out)])
+        args.extend(["--merged-ledger", str(merged_ledger_out.resolve())])
 
     temp_custom_file: Path | None = None
     try:
@@ -452,10 +609,11 @@ def preview_verify_crate(
     expected_markers: list[str] | None = None,
     inspect_hex: str | None = None,
     state_events: list[str] | None = None,
+    html_out: Path | None = None,
     timeout_sec: float = 20.0,
     paths: RepoPaths | None = None,
 ) -> dict[str, Any]:
-    """Self-verification gate: stub audit -> cargo check/test -> live `localhost` HTTP preview verification."""
+    """Self-verification gate: stub audit -> cargo check/test -> live `localhost` HTTP preview + optional standalone HTML."""
     repo = paths or get_repo_paths()
     crate_dir = crate_dir.resolve()
     manifest = str(crate_dir / "Cargo.toml")
@@ -468,8 +626,8 @@ def preview_verify_crate(
 
     cargo = find_cargo_executable()
     env = build_rust_env()
-    run_command([cargo, "check", "--manifest-path", manifest, "--all-targets"], cwd=repo.root, env=env)
-    test_proc = run_command([cargo, "test", "--manifest-path", manifest], cwd=repo.root, env=env)
+    run_command([cargo, "check", "--manifest-path", manifest, "--all-targets"], cwd=crate_dir, env=env)
+    test_proc = run_command([cargo, "test", "--manifest-path", manifest], cwd=crate_dir, env=env)
 
     cmd = [cargo, "run", "--quiet", "--manifest-path", manifest, "--", "serve", "--port", str(port)]
     proc = subprocess.Popen(
@@ -587,11 +745,29 @@ def preview_verify_crate(
     if "panicked at" in stderr_remaining:
         raise RuntimeError(f"Runtime panic captured in localhost server stderr:\n{stderr_remaining}")
 
+    standalone_html_path: str | None = None
+    if html_out is not None:
+        html_out = html_out.resolve()
+        html_out.parent.mkdir(parents=True, exist_ok=True)
+        standalone_html = _render_standalone_preview_html(
+            crate_name=str(health_data.get("crate", crate_dir.name)),
+            localhost_url=f"http://localhost:{resolved_port}",
+            live_html=html_body,
+            health_data=health_data,
+            manifest_json=manifest_json,
+            feature_checks=feature_checks,
+            inspect_result=inspect_result,
+            state_checks=state_checks,
+        )
+        html_out.write_text(standalone_html, encoding="utf-8")
+        standalone_html_path = str(html_out)
+
     return {
         "verified": True,
         "crate_dir": str(crate_dir),
         "localhost_url": f"http://localhost:{resolved_port}",
         "loopback_url": f"http://127.0.0.1:{resolved_port}",
+        "standalone_html_path": standalone_html_path,
         "start_command": f"cargo run --manifest-path {crate_dir / 'Cargo.toml'} -- serve --port {port or 8787}",
         "stop_command": "Ctrl+C (SIGINT)",
         "stub_audit_clean": audit["clean"],
@@ -606,6 +782,163 @@ def preview_verify_crate(
     }
 
 
+def _render_standalone_preview_html(
+    crate_name: str,
+    localhost_url: str,
+    live_html: str,
+    health_data: dict[str, Any],
+    manifest_json: dict[str, Any],
+    feature_checks: list[dict[str, Any]],
+    inspect_result: dict[str, Any] | None,
+    state_checks: list[dict[str, Any]],
+) -> str:
+    """Renders a portable, phone-friendly standalone HTML snapshot driven by builder output."""
+    rows: list[str] = []
+    for cap in manifest_json.get("capabilities", []):
+        obs = "Observed in live /api/manifest & cargo test"
+        rows.append(
+            f"<tr><td>Capability: <code>{html.escape(str(cap.get('name')))}</code></td>"
+            f"<td>Registered ({html.escape(str(cap.get('id')))})</td><td>{obs}</td><td>PASS</td></tr>"
+        )
+    for fc in feature_checks:
+        rows.append(
+            f"<tr><td>Custom Feature: <code>{html.escape(str(fc.get('feature')))}</code></td>"
+            f"<td>HTTP 200 ok=true</td><td>HTTP {fc.get('status')} ok={fc.get('ok')}</td><td>PASS</td></tr>"
+        )
+    if inspect_result is not None:
+        rows.append(
+            f"<tr><td>Live Byte Inspect</td><td>ok=true</td>"
+            f"<td><code>{html.escape(json.dumps(inspect_result))}</code></td><td>PASS</td></tr>"
+        )
+    for sc in state_checks:
+        rows.append(
+            f"<tr><td>State Transition: <code>{html.escape(str(sc.get('event')))}</code></td>"
+            f"<td>Valid transition</td><td>state=<code>{html.escape(str(sc.get('state')))}</code></td><td>PASS</td></tr>"
+        )
+
+    unks_html = "".join(
+        f"<li>{html.escape(str(u))}</li>" for u in manifest_json.get("unknowns", [])
+    ) or "<li>None recorded</li>"
+
+    return (
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+        f"<title>{html.escape(crate_name)} — Clean-Room Preview Snapshot</title>\n"
+        "<style>"
+        "body{font-family:system-ui,-apple-system,sans-serif;background:#0b1120;color:#e2e8f0;margin:0;padding:1rem;line-height:1.5}"
+        ".wrap{max-width:780px;margin:0 auto}"
+        ".card{background:#111827;border:1px solid #334155;border-radius:12px;padding:1rem;margin-bottom:1rem}"
+        "table{width:100%;border-collapse:collapse;font-size:0.9rem;overflow-x:auto;display:block}"
+        "th,td{border-bottom:1px solid #1f2937;padding:0.5rem;text-align:left}"
+        ".pill{display:inline-block;background:#065f46;color:#d1fae5;padding:0.2rem 0.6rem;border-radius:999px;font-size:0.8rem}"
+        "</style>\n</head>\n<body>\n<div class=\"wrap\">\n"
+        f"<h1>{html.escape(crate_name)} — Standalone Mobile Preview</h1>\n"
+        f"<p><span class=\"pill\">localhost: {html.escape(localhost_url)}</span> "
+        f"<span class=\"pill\">zero_telemetry={html.escape(str(health_data.get('zero_telemetry')))}</span></p>\n"
+        "<div class=\"card\"><h2>Claimed vs. Observed Oracle Table</h2>"
+        "<table><thead><tr><th>Check</th><th>Claimed</th><th>Observed</th><th>Status</th></tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody></table></div>\n"
+        f"<div class=\"card\"><h2>Mistakes, Gaps &amp; Quarantined Unknowns</h2><ul>{unks_html}</ul></div>\n"
+        "<div class=\"card\"><h2>Captured Live Localhost UI Output</h2>"
+        f"<div>{live_html}</div></div>\n"
+        "</div>\n</body>\n</html>\n"
+    )
+
+
+def oracle_verify_crate(
+    crate_dir: Path,
+    sample_fixtures: list[Path] | None = None,
+    oracle_path: Path | None = None,
+    paths: RepoPaths | None = None,
+) -> dict[str, Any]:
+    """Composite end-to-end oracle: runs built Rust CLI on real samples and diffs output against expected assertions."""
+    _ = paths
+    crate_dir = crate_dir.resolve()
+    manifest = str(crate_dir / "Cargo.toml")
+    cargo = find_cargo_executable()
+    env = build_rust_env()
+
+    sample_results: list[dict[str, Any]] = []
+    for sample in sample_fixtures or []:
+        sample_abs = sample.resolve()
+        if not sample_abs.is_file():
+            raise RuntimeError(f"Oracle sample fixture does not exist: {sample_abs}")
+        proc = run_command(
+            [cargo, "run", "--quiet", "--manifest-path", manifest, "--", "inspect", str(sample_abs)],
+            cwd=crate_dir,
+            env=env,
+        )
+        if "Valid document:" not in proc.stdout:
+            raise RuntimeError(
+                f"Oracle CLI inspect failed on {sample_abs}: {proc.stdout}\n{proc.stderr}"
+            )
+        sample_results.append(
+            {"fixture": str(sample_abs), "ok": True, "stdout": proc.stdout.strip()}
+        )
+
+    case_results: list[dict[str, Any]] = []
+    if oracle_path is not None:
+        oracle_abs = oracle_path.resolve()
+        oracle_data = json.loads(oracle_abs.read_text(encoding="utf-8"))
+        cases = oracle_data.get("cases", oracle_data if isinstance(oracle_data, list) else [])
+        base_dir = oracle_abs.parent
+        for idx, case in enumerate(cases):
+            args = [str(a) for a in case.get("command", [])]
+            if not args:
+                raise RuntimeError(f"Oracle case {idx} missing non-empty 'command'")
+            resolved_args = []
+            for a in args:
+                cand = base_dir / a
+                resolved_args.append(str(cand.resolve()) if cand.exists() else a)
+            expected_rc = int(case.get("expected_exit_code", 0))
+            proc = subprocess.run(
+                [cargo, "run", "--quiet", "--manifest-path", manifest, "--", *resolved_args],
+                cwd=str(crate_dir),
+                env=env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            if proc.returncode != expected_rc:
+                raise RuntimeError(
+                    f"Oracle case {idx} exit code {proc.returncode} != expected {expected_rc}\nstderr:\n{proc.stderr}"
+                )
+            for needle in case.get("expected_stdout_contains", []):
+                if needle not in proc.stdout:
+                    raise RuntimeError(
+                        f"Oracle case {idx} missing expected output substring '{needle}'.\nActual stdout:\n{proc.stdout}"
+                    )
+            expected_exact = case.get("expected_exact_stdout")
+            if expected_exact is not None and proc.stdout.strip() != str(expected_exact).strip():
+                diff = "\n".join(
+                    difflib.unified_diff(
+                        str(expected_exact).strip().splitlines(),
+                        proc.stdout.strip().splitlines(),
+                        fromfile="expected",
+                        tofile="actual",
+                        lineterm="",
+                    )
+                )
+                raise RuntimeError(f"Oracle case {idx} output mismatch:\n{diff}")
+            case_results.append(
+                {
+                    "case": idx,
+                    "command": args,
+                    "exit_code": proc.returncode,
+                    "ok": True,
+                }
+            )
+
+    return {
+        "oracle_passed": True,
+        "crate_dir": str(crate_dir),
+        "sample_count": len(sample_results),
+        "samples": sample_results,
+        "case_count": len(case_results),
+        "cases": case_results,
+    }
+
+
 def craft_crate(
     ledger_path: Path | None,
     spec_path: Path,
@@ -613,13 +946,21 @@ def craft_crate(
     force: bool = True,
     verify_preview: bool = False,
     preview_port: int | None = None,
+    oracle_path: Path | None = None,
+    extra_brands: list[str] | None = None,
+    extra_target_strings: list[str] | None = None,
+    html_out: Path | None = None,
     paths: RepoPaths | None = None,
 ) -> dict[str, Any]:
-    """Craft-to-Completion loop: strict validation -> codegen -> audit -> cargo check/test -> localhost preview."""
+    """Craft-to-Completion loop: strict validation -> codegen -> stub + similarity audit -> cargo check/test -> oracle -> localhost preview."""
     repo = paths or get_repo_paths()
+    spec_path = spec_path.resolve()
+    out_dir = out_dir.resolve()
+    ledger_resolved = ledger_path.resolve() if ledger_path is not None else None
+
     validation: dict[str, Any] | None = None
-    if ledger_path is not None:
-        validation = validate_artifacts(ledger_path, spec_path=spec_path, strict=True, paths=repo)
+    if ledger_resolved is not None:
+        validation = validate_artifacts(ledger_resolved, spec_path=spec_path, strict=True, paths=repo)
         if not validation["ok"]:
             raise RuntimeError(
                 f"Validation gate failed before craft: {json.dumps(validation, indent=2)}"
@@ -628,7 +969,7 @@ def craft_crate(
     codegen_report = generate_crate(
         spec_path=spec_path,
         out_dir=out_dir,
-        ledger_path=ledger_path,
+        ledger_path=ledger_resolved,
         force=force,
         paths=repo,
     )
@@ -637,14 +978,66 @@ def craft_crate(
     if not audit["clean"]:
         raise RuntimeError(f"Generated crate failed stub audit: {json.dumps(audit, indent=2)}")
 
+    spec_data = json.loads(spec_path.read_text(encoding="utf-8"))
+    trans = spec_data.get("transformation") or {}
+    brands = list(trans.get("excluded_target_brands", []))
+    if extra_brands:
+        brands.extend(extra_brands)
+    target_strings = list(trans.get("forbidden_target_strings", []))
+    if extra_target_strings:
+        target_strings.extend(extra_target_strings)
+    forbidden_hashes = list(trans.get("forbidden_asset_sha256", []))
+    allowed_interop = list(trans.get("allowed_interop_constants", []))
+
+    if ledger_resolved is not None and ledger_resolved.is_file():
+        ledger_data = json.loads(ledger_resolved.read_text(encoding="utf-8"))
+        prov = ledger_data.get("provenance") or {}
+        for ij in prov.get("interop_justifications", []):
+            art = ij.get("artifact_or_constant")
+            if art and art not in allowed_interop:
+                allowed_interop.append(art)
+
+    sim_audit: dict[str, Any] | None = None
+    if brands or target_strings or forbidden_hashes:
+        sim_audit = similarity_audit_crate(
+            out_dir,
+            brands=brands,
+            target_strings=target_strings,
+            forbidden_hashes=forbidden_hashes,
+            allowed_interop=allowed_interop,
+            paths=repo,
+        )
+        if not sim_audit["clean"]:
+            raise RuntimeError(
+                f"Clean-room similarity audit failed: {json.dumps(sim_audit, indent=2)}"
+            )
+
     cargo = find_cargo_executable()
     env = build_rust_env()
     manifest = str(out_dir / "Cargo.toml")
 
-    run_command([cargo, "check", "--manifest-path", manifest, "--all-targets"], cwd=repo.root, env=env)
-    test_proc = run_command([cargo, "test", "--manifest-path", manifest], cwd=repo.root, env=env)
+    run_command([cargo, "check", "--manifest-path", manifest, "--all-targets"], cwd=out_dir, env=env)
+    test_proc = run_command([cargo, "test", "--manifest-path", manifest], cwd=out_dir, env=env)
 
-    spec_data = json.loads(spec_path.read_text(encoding="utf-8"))
+    resolved_samples: list[Path] = []
+    for raw_fix in spec_data.get("sample_fixtures", []):
+        p = Path(raw_fix)
+        if p.is_file():
+            resolved_samples.append(p)
+        elif (spec_path.parent / p).is_file():
+            resolved_samples.append(spec_path.parent / p)
+        elif (out_dir / p).is_file():
+            resolved_samples.append(out_dir / p)
+
+    oracle_report: dict[str, Any] | None = None
+    if resolved_samples or oracle_path is not None:
+        oracle_report = oracle_verify_crate(
+            out_dir,
+            sample_fixtures=resolved_samples,
+            oracle_path=oracle_path,
+            paths=repo,
+        )
+
     has_preview = spec_data.get("preview") is not None or spec_data.get("crate_kind") == "web_app"
     preview_report: dict[str, Any] | None = None
     if verify_preview and has_preview:
@@ -655,6 +1048,7 @@ def craft_crate(
             crate_dir=out_dir,
             port=target_port,
             expected_markers=markers,
+            html_out=html_out,
             paths=repo,
         )
 
@@ -665,8 +1059,10 @@ def craft_crate(
         "generated_files": codegen_report["generated_files"],
         "validation": validation or codegen_report["validation"],
         "stub_audit_clean": audit["clean"],
+        "similarity_audit": sim_audit,
         "cargo_check_ok": True,
         "cargo_test_ok": True,
+        "oracle_report": oracle_report,
         "localhost_preview": preview_report,
         "cargo_test_summary": test_proc.stdout.strip(),
     }

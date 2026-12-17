@@ -1030,7 +1030,7 @@ fn render_format_rs(
     if !is_offset_layout {
         out.push_str("    /// Encodes the document deterministically into bytes (updating any declared size/chunk fields).\n");
         out.push_str("    pub fn encode(&self) -> Vec<u8> {\n");
-        out.push_str("        let mut header = self.header.clone();\n");
+        out.push_str("        #[allow(unused_mut)]\n        let mut header = self.header.clone();\n");
         if let Some(count_field) = &fmt.expected_chunk_count_field {
             if fmt.has_chunks {
                 let count_ty = fmt
@@ -1094,7 +1094,7 @@ fn render_format_rs(
         out.push_str("    }\n\n");
         out.push_str("    /// Encodes the offset-addressed document deterministically, preserving layout and patching regions/tables.\n");
         out.push_str("    pub fn encode(&self) -> Vec<u8> {\n");
-        out.push_str("        let mut header = self.header.clone();\n");
+        out.push_str("    #[allow(unused_mut)]\n    let mut header = self.header.clone();\n");
         if let Some(count_field) = &fmt.expected_chunk_count_field {
             if fmt.has_chunks {
                 let count_ty = fmt
@@ -1351,11 +1351,11 @@ fn render_format_rs(
         out.push_str("    }\n\n");
     }
 
+    let min_header_end = compute_min_header_len(fmt, magic_bytes);
     out.push_str("    #[test]\n    fn rejects_every_truncated_prefix() {\n");
     out.push_str("        let bytes = sample_document().encode();\n");
     out.push_str(&format!(
-        "        let probe_limit = bytes.len().min({} + MAGIC.len() + 8);\n",
-        fmt.magic_offset
+        "        let probe_limit = bytes.len().min({min_header_end});\n"
     ));
     out.push_str("        for len in 0..probe_limit {\n");
     out.push_str("            if len == 0 && bytes.is_empty() { continue; }\n");
@@ -1622,7 +1622,9 @@ fn render_integration_tests(
             || fmt.header_fields.iter().any(|f| f.offset.is_some())
             || !fmt.signature_checks.is_empty();
 
-        out.push_str(&format!("use {crate_ident}::error::CleanRoomError;\n"));
+        if spec.use_rayon {
+            out.push_str(&format!("use {crate_ident}::error::CleanRoomError;\n"));
+        }
         let mut format_imports = vec![
             "parse_bytes".to_string(),
             "Document".to_string(),
@@ -1846,6 +1848,22 @@ fn resolve_count_or_offset_expr(
     } else {
         format!("{}", const_opt.unwrap_or(default_val))
     }
+}
+
+fn compute_min_header_len(fmt: &FormatSpec, magic_bytes: Option<&[u8]>) -> usize {
+    let magic_len = magic_bytes.map(|m| m.len()).unwrap_or(0);
+    let mut seq = fmt.header_offset.unwrap_or(fmt.magic_offset + magic_len);
+    let mut max_fixed = seq;
+    for field in &fmt.header_fields {
+        let w = fixed_field_width(field).unwrap_or(1);
+        if let Some(off) = field.offset {
+            max_fixed = max_fixed.max(off + w);
+        } else {
+            seq += w;
+            max_fixed = max_fixed.max(seq);
+        }
+    }
+    max_fixed
 }
 
 fn fixed_field_width(field: &FieldSpec) -> Option<usize> {

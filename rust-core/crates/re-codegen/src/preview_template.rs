@@ -475,10 +475,15 @@ pub fn render_server_rs(spec: &SpecManifest, preview: &LocalhostPreviewSpec) -> 
     out.push_str(&format!("<h1>{}</h1>\n", escape_html_raw(&preview.title)));
     if let Some(trans) = &spec.transformation {
         let mat = trans.maturity_label.as_deref().unwrap_or("alpha");
+        let cov = trans
+            .workflow_coverage_pct
+            .map(|c| format!(" · Verified workflow coverage: {c}%"))
+            .unwrap_or_default();
         out.push_str(&format!(
-            "<p class=\"card\"><strong>Unofficial clean-room reimplementation</strong>, not affiliated with {}. Maturity: <code>{}</code></p>\n",
-            escape_html_raw(&trans.original_target_name),
-            escape_html_raw(mat)
+            "<p class=\"card\"><strong>{}</strong> — Clean-room standalone build. Maturity: <code>{}</code>{}</p>\n",
+            escape_html_raw(&trans.clean_room_product_name),
+            escape_html_raw(mat),
+            cov
         ));
     }
     out.push_str(&format!(

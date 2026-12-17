@@ -187,6 +187,177 @@ class ArtCraftReaBridgeTests(unittest.TestCase):
         )
         self.assertEqual(rc_prev, 0)
 
+    def test_craft_relative_out_from_external_cwd_with_oracle_similarity_and_html(self) -> None:
+        original_cwd = Path.cwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            ext = Path(tmp)
+            fixtures_dir = ext / "fixtures"
+            fixtures_dir.mkdir(parents=True, exist_ok=True)
+            sample_a = fixtures_dir / "v1.bin"
+            sample_b = fixtures_dir / "v2.bin"
+            sample_a.write_bytes(b"DEMO\x01\x00\x00\x00alpha")
+            sample_b.write_bytes(b"DEMO\x01\x00\x02\x00alpha")
+
+            os.chdir(ext)
+            try:
+                # Verify diff.json explicitly emits scalar_candidates even on Python bridge call
+                rc_diff = cli_main(["diff", "--left", "fixtures/v1.bin", "--right", "fixtures/v2.bin", "--out", "diff.json"])
+                self.assertEqual(rc_diff, 0)
+                diff_json = json.loads((ext / "diff.json").read_text(encoding="utf-8"))
+                self.assertIn("scalar_candidates", diff_json["regions"][0])
+
+                self.assertEqual(cli_main(["init", "--project", "demo-clean", "--domain", "container", "--out", "work"]), 0)
+                self.assertEqual(
+                    cli_main(
+                        [
+                            "add-evidence",
+                            "--ledger",
+                            "work/evidence.json",
+                            "--id",
+                            "EV-001",
+                            "--title",
+                            "DEMO magic and flags",
+                            "--source-type",
+                            "differential_test",
+                            "--source-ref",
+                            "diff.json#0..8",
+                            "--confidence",
+                            "high",
+                            "--obs",
+                            "Magic DEMO at 0, version u16 LE at 4, flags u16 LE at 6",
+                            "--falsification",
+                            "Flip magic byte 0 -> InvalidMagic",
+                        ]
+                    ),
+                    0,
+                )
+                self.assertEqual(
+                    cli_main(
+                        [
+                            "set-provenance",
+                            "--ledger",
+                            "work/evidence.json",
+                            "--observer",
+                            "observer-subagent",
+                            "--builder",
+                            "builder-subagent",
+                            "--mode",
+                            "separate_agents",
+                            "--builder-only-spec",
+                            "true",
+                        ]
+                    ),
+                    0,
+                )
+                self.assertEqual(
+                    cli_main(
+                        [
+                            "add-interop",
+                            "--ledger",
+                            "work/evidence.json",
+                            "--artifact",
+                            "DEMO",
+                            "--reason",
+                            "File magic required for fixture interoperability",
+                            "--evidence",
+                            "EV-001",
+                        ]
+                    ),
+                    0,
+                )
+
+                spec_obj = {
+                    "spec_version": "1.0",
+                    "crate_name": "demo-clean-rs",
+                    "crate_kind": "web_app",
+                    "description": "Clean-room relative-path test crate",
+                    "required_evidence_ids": ["EV-001"],
+                    "clean_room": {
+                        "clean_room_only": True,
+                        "no_proprietary_source": True,
+                        "no_drm_bypass": True,
+                        "zero_telemetry": True,
+                    },
+                    "format": {
+                        "format_name": "DemoContainer",
+                        "magic_ascii": "DEMO",
+                        "endianness": "little",
+                        "header_fields": [
+                            {"name": "version", "kind": "u16", "expected_const": 1, "description": "ver", "evidence_id": "EV-001"},
+                            {"name": "flags", "kind": "u16", "description": "flags", "evidence_id": "EV-001"},
+                        ],
+                        "has_chunks": False,
+                    },
+                    "capabilities": [
+                        {
+                            "id": "CAP-001",
+                            "name": "parse_demo",
+                            "description": "Parse DEMO header and payload",
+                            "evidence_ids": ["EV-001"],
+                            "inputs": ["&[u8]"],
+                            "outputs": ["Document"],
+                            "unknowns": [],
+                        }
+                    ],
+                    "custom_features": [
+                        {
+                            "id": "FEAT-001",
+                            "name": "normalize_meta",
+                            "description": "Normalize container metadata",
+                            "ui_label": "Normalize Meta",
+                            "handler_summary": "Normalizes metadata cleanly",
+                            "inputs": ["&str"],
+                            "outputs": ["CustomFeatureOutput"],
+                            "acceptance_checks": ["200 OK"],
+                        }
+                    ],
+                    "preview": {
+                        "host": "127.0.0.1",
+                        "port": 8795,
+                        "title": "Demo Clean Preview",
+                        "expected_ui_markers": ["Normalize Meta"],
+                    },
+                    "sample_fixtures": ["fixtures/v1.bin", "fixtures/v2.bin"],
+                    "transformation": {
+                        "original_target_name": "ProprietaryDemo",
+                        "clean_room_product_name": "DemoClean",
+                        "excluded_target_brands": ["ProprietaryDemo"],
+                        "forbidden_target_strings": ["Proprietary Banner"],
+                        "allowed_interop_constants": ["DEMO"],
+                        "maturity_label": "alpha (0.1.0)",
+                        "workflow_coverage_pct": 90,
+                    },
+                    "unknowns": ["Extra tail semantics"],
+                }
+                (ext / "spec.json").write_text(json.dumps(spec_obj, indent=2), encoding="utf-8")
+
+                # Relative --out from external CWD (Flaw 4 regression test!) + preview + html-out + similarity + oracle
+                rc_craft = cli_main(
+                    [
+                        "craft",
+                        "--ledger",
+                        "work/evidence.json",
+                        "--spec",
+                        "spec.json",
+                        "--out",
+                        "./rel-demo-crate",
+                        "--force",
+                        "--verify-preview",
+                        "--preview-port",
+                        "0",
+                        "--html-out",
+                        "preview.html",
+                    ]
+                )
+                self.assertEqual(rc_craft, 0)
+                self.assertTrue((ext / "rel-demo-crate" / "AGENTS.md").is_file())
+                self.assertTrue((ext / "preview.html").is_file())
+                html_text = (ext / "preview.html").read_text(encoding="utf-8")
+                self.assertIn("Claimed vs. Observed Oracle Table", html_text)
+                self.assertIn("Normalize Meta", html_text)
+            finally:
+                os.chdir(original_cwd)
+
 
 if __name__ == "__main__":
     unittest.main()

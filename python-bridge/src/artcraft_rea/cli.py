@@ -10,6 +10,7 @@ from pathlib import Path
 from artcraft_rea.runner import RustBridgeError, build_core_binaries, get_repo_paths
 from artcraft_rea.workflow import (
     add_evidence,
+    add_interop_justification,
     audit_rust_crate,
     bench_artifact,
     blend_specs_cli,
@@ -18,14 +19,19 @@ from artcraft_rea.workflow import (
     diff_artifacts,
     diff_ledgers,
     generate_crate,
+    get_spec_schema,
     infer_schema,
     init_project,
     inspect_artifact,
+    log_phase,
     merge_ledgers,
+    oracle_verify_crate,
     preview_verify_crate,
     read_offset,
     run_smoke_check,
     scan_artifact,
+    set_provenance,
+    similarity_audit_crate,
     snapshot_ledger,
     validate_artifacts,
 )
@@ -73,9 +79,44 @@ def build_parser() -> argparse.ArgumentParser:
     p_merge.add_argument("--domain", required=True)
     p_merge.add_argument("--out", type=Path, required=True)
 
-    p_audit = sub.add_parser("audit-crate", help="Audit a Rust crate for todo!/unimplemented! stubs")
+    p_audit = sub.add_parser("audit-crate", help="Audit a Rust crate for stubs and descriptor-only wrappers")
     p_audit.add_argument("--dir", type=Path, required=True)
     p_audit.add_argument("--out", type=Path)
+
+    p_sim = sub.add_parser("similarity-audit", help="Scan generated crate for target brands, strings, and copied asset hashes")
+    p_sim.add_argument("--dir", type=Path, required=True)
+    p_sim.add_argument("--brand", action="append", default=[])
+    p_sim.add_argument("--target-string", action="append", default=[])
+    p_sim.add_argument("--target-strings-file", type=Path)
+    p_sim.add_argument("--forbidden-hash", action="append", default=[])
+    p_sim.add_argument("--allow-interop", action="append", default=[])
+    p_sim.add_argument("--out", type=Path)
+
+    p_prov = sub.add_parser("set-provenance", help="Record observer/builder separation metadata in ledger")
+    p_prov.add_argument("--ledger", type=Path, required=True)
+    p_prov.add_argument("--observer", required=True)
+    p_prov.add_argument("--builder")
+    p_prov.add_argument("--mode", choices=["separate_agents", "logged_phases"], default="logged_phases")
+    p_prov.add_argument("--spec-sha256")
+    p_prov.add_argument("--builder-only-spec", choices=["true", "false"])
+    p_prov.add_argument("--handoff-notes")
+    p_prov.add_argument("--transform-notes")
+
+    p_phase = sub.add_parser("log-phase", help="Append an observer/builder/transformation phase event to ledger")
+    p_phase.add_argument("--ledger", type=Path, required=True)
+    p_phase.add_argument("--phase", required=True)
+    p_phase.add_argument("--role", required=True)
+    p_phase.add_argument("--actor", required=True)
+    p_phase.add_argument("--input-ref", action="append", default=[])
+    p_phase.add_argument("--output-ref", action="append", default=[])
+    p_phase.add_argument("--timestamp")
+    p_phase.add_argument("--notes", required=True)
+
+    p_interop = sub.add_parser("add-interop", help="Justify a functional interoperability constant in ledger provenance")
+    p_interop.add_argument("--ledger", type=Path, required=True)
+    p_interop.add_argument("--artifact", required=True)
+    p_interop.add_argument("--reason", required=True)
+    p_interop.add_argument("--evidence")
 
     p_inspect = sub.add_parser("inspect", help="Inspect a file safely via Rust re-inspect")
     p_inspect.add_argument("--input", type=Path, required=True)
@@ -132,7 +173,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_craft = sub.add_parser(
         "craft",
-        help="Validate strict gates, generate Rust crate, audit stubs, and verify cargo check/test",
+        help="Validate strict gates, generate Rust crate, run stub & similarity audits, cargo check/test, oracle, and localhost preview",
     )
     p_craft.add_argument("--ledger", type=Path)
     p_craft.add_argument("--spec", type=Path, required=True)
@@ -140,6 +181,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_craft.add_argument("--force", action="store_true")
     p_craft.add_argument("--verify-preview", action="store_true")
     p_craft.add_argument("--preview-port", type=int)
+    p_craft.add_argument("--oracle", type=Path)
+    p_craft.add_argument("--brand", action="append", default=[])
+    p_craft.add_argument("--target-string", action="append", default=[])
+    p_craft.add_argument("--html-out", type=Path)
+
+    p_schema = sub.add_parser("schema", help="Print or write the SpecManifest Draft 2020-12 JSON Schema")
+    p_schema.add_argument("--out", type=Path)
+
+    p_oracle = sub.add_parser("oracle-verify", help="Run built Rust CLI against real sample fixtures and oracle assertions")
+    p_oracle.add_argument("--crate", type=Path, required=True)
+    p_oracle.add_argument("--sample", action="append", type=Path, default=[])
+    p_oracle.add_argument("--oracle", type=Path)
 
     p_blend = sub.add_parser(
         "blend",
@@ -164,13 +217,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_prev = sub.add_parser(
         "preview-verify",
-        help="Self-verify stub audit, cargo test, and live localhost HTTP preview responses",
+        help="Self-verify stub audit, cargo test, live localhost HTTP preview, and optional standalone HTML",
     )
     p_prev.add_argument("--crate", type=Path, required=True)
     p_prev.add_argument("--port", type=int, default=8787)
     p_prev.add_argument("--marker", action="append", default=[])
     p_prev.add_argument("--inspect-hex")
     p_prev.add_argument("--state-event", action="append", default=[])
+    p_prev.add_argument("--html-out", type=Path)
 
     p_pkt = sub.add_parser("packet", help="Format a clean-room Markdown or JSON handoff report")
     p_pkt.add_argument("--ledger", type=Path, required=True)
@@ -240,6 +294,72 @@ def main(argv: list[str] | None = None) -> int:
             res = audit_rust_crate(crate_dir=args.dir, out_path=args.out)
             print(json.dumps(res, indent=2))
             return 0 if res["clean"] else 2
+
+        if args.command == "similarity-audit":
+            res = similarity_audit_crate(
+                crate_dir=args.dir,
+                brands=args.brand,
+                target_strings=args.target_string,
+                target_strings_file=args.target_strings_file,
+                forbidden_hashes=args.forbidden_hash,
+                allowed_interop=args.allow_interop,
+                out_path=args.out,
+            )
+            print(json.dumps(res, indent=2))
+            return 0 if res["clean"] else 2
+
+        if args.command == "set-provenance":
+            only_spec = None if args.builder_only_spec is None else (args.builder_only_spec == "true")
+            res = set_provenance(
+                ledger_path=args.ledger,
+                observer_id=args.observer,
+                builder_id=args.builder,
+                separation_mode=args.mode,
+                spec_md_sha256=args.spec_sha256,
+                builder_only_spec=only_spec,
+                handoff_notes=args.handoff_notes,
+                transformation_notes=args.transform_notes,
+            )
+            print(json.dumps(res, indent=2))
+            return 0
+
+        if args.command == "log-phase":
+            res = log_phase(
+                ledger_path=args.ledger,
+                phase=args.phase,
+                role=args.role,
+                actor_id=args.actor,
+                input_refs=args.input_ref,
+                output_refs=args.output_ref,
+                timestamp=args.timestamp,
+                notes=args.notes,
+            )
+            print(json.dumps(res, indent=2))
+            return 0
+
+        if args.command == "add-interop":
+            res = add_interop_justification(
+                ledger_path=args.ledger,
+                artifact=args.artifact,
+                reason=args.reason,
+                evidence_id=args.evidence,
+            )
+            print(json.dumps(res, indent=2))
+            return 0
+
+        if args.command == "schema":
+            res = get_spec_schema(out_path=args.out)
+            print(json.dumps(res, indent=2))
+            return 0
+
+        if args.command == "oracle-verify":
+            res = oracle_verify_crate(
+                crate_dir=args.crate,
+                sample_fixtures=args.sample,
+                oracle_path=args.oracle,
+            )
+            print(json.dumps(res, indent=2))
+            return 0
 
         if args.command == "inspect":
             res = inspect_artifact(
@@ -324,6 +444,10 @@ def main(argv: list[str] | None = None) -> int:
                 force=args.force,
                 verify_preview=args.verify_preview,
                 preview_port=args.preview_port,
+                oracle_path=args.oracle,
+                extra_brands=args.brand,
+                extra_target_strings=args.target_string,
+                html_out=args.html_out,
             )
             print(json.dumps(res, indent=2))
             return 0
@@ -353,6 +477,7 @@ def main(argv: list[str] | None = None) -> int:
                 expected_markers=args.marker,
                 inspect_hex=args.inspect_hex,
                 state_events=args.state_event,
+                html_out=args.html_out,
             )
             print(json.dumps(res, indent=2))
             return 0
