@@ -8,6 +8,35 @@
     "no_drm_bypass": true,
     "telemetry_disabled": true
   },
+  "provenance": {
+    "observer_id": "pulseframe-observer",
+    "builder_id": "pulseframe-builder",
+    "separation_mode": "logged_phases",
+    "builder_received_only_spec": true,
+    "handoff_notes": "Clean-room differential spec handoff via SpecManifest",
+    "transformation_notes": "Original Rust API and help text; PFRM/META/DATA/SYNC kept for container interoperability",
+    "interop_justifications": [
+      {
+        "artifact_or_constant": "PFRM",
+        "reason": "Required 4-byte container header magic for interchange compatibility",
+        "evidence_id": "EV-T1-001"
+      }
+    ],
+    "phase_log": [
+      {
+        "phase": "observer",
+        "role": "observer",
+        "actor_id": "pulseframe-observer",
+        "input_refs": [
+          "examples/pulseframe/fixtures/"
+        ],
+        "output_refs": [
+          "examples/pulseframe/spec.json"
+        ],
+        "notes": "Black-box differential fixture observation only"
+      }
+    ]
+  },
   "entries": [
     {
       "evidence_id": "EV-T1-001",

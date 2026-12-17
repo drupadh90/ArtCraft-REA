@@ -284,22 +284,26 @@ fn render_index_html(port: u16) -> String {
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ArtCraft-REA Studio Blend Preview</title>
 <style>
-body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; margin: 2rem; line-height: 1.5; }
+body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; margin: 1.25rem auto; max-width: 920px; padding: 0 1rem; line-height: 1.5; }
 .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 1rem 1.25rem; margin-bottom: 1rem; }
-.badge { display: inline-block; background: #065f46; color: #d1fae5; padding: 0.2rem 0.6rem; border-radius: 999px; font-size: 0.85rem; margin-right: 0.4rem; }
-button { background: #2563eb; color: #fff; border: none; border-radius: 6px; padding: 0.4rem 0.8rem; cursor: pointer; }
+.badge { display: inline-block; background: #065f46; color: #d1fae5; padding: 0.2rem 0.6rem; border-radius: 999px; font-size: 0.85rem; margin: 0.15rem 0.4rem 0.15rem 0; }
+button { background: #2563eb; color: #fff; border: none; border-radius: 6px; padding: 0.55rem 0.9rem; cursor: pointer; min-height: 40px; }
+table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+th, td { border-bottom: 1px solid #334155; text-align: left; padding: 0.45rem 0.5rem; }
 pre { background: #020617; padding: 0.75rem; border-radius: 6px; overflow-x: auto; }
 </style>
 </head>
 <body data-theme="clean-room-dark">
 <h1>ArtCraft-REA Studio Blend Preview</h1>
+<p class="card"><strong>PulseFrame Clean-Room Suite</strong> — Clean-room standalone build. Maturity: <code>alpha (0.1.0)</code> · Verified workflow coverage: 85%</p>
 <p><span class="badge">crate: studio-blend-rs</span> <span class="badge">localhost:__PORT__</span> <span class="badge">ZERO_TELEMETRY=__ZERO_TELEMETRY__</span> <span class="badge">Loudness Guard</span></p>
 <div class="card"><h2>Blended Sources</h2><p>pulseframe-rs, beatgrid-rs</p></div>
-<div class="card"><h2>Verified Capabilities</h2><ul>__CAPS__</ul></div>
+<div class="card"><h2>Verified Capabilities (Claimed vs. Observed)</h2><ul>__CAPS__</ul></div>
 <div class="card"><h2>Custom Features</h2><ul>__FEATS__</ul><pre id="feature-output">Ready.</pre></div>
-<div class="card"><h2>Quarantined Unknowns</h2><ul>__UNKS__</ul></div>
+<div class="card"><h2>Known Mistakes, Gaps &amp; Quarantined Unknowns</h2><ul>__UNKS__</ul></div>
 <script>
 async function runFeature(name) {
   const res = await fetch('/api/feature/' + name, { method: 'POST', body: 'ui-preview' });

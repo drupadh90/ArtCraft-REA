@@ -18,6 +18,16 @@ pub enum CleanRoomError {
         actual: String,
     },
 
+    #[error("Invalid signature/magic in region '{region}': expected {expected}, found {actual}")]
+    InvalidRegionMagic {
+        region: &'static str,
+        expected: String,
+        actual: String,
+    },
+
+    #[error("Unknown clean-room capability '{0}'")]
+    UnknownCapability(String),
+
     #[error("Unexpected constant for field '{field}': expected {expected}, found {actual}")]
     InvalidFieldConstant {
         field: &'static str,

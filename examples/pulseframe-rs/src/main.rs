@@ -1,6 +1,6 @@
 //! Zero-telemetry clean-room CLI for `pulseframe-rs`.
 
-use pulseframe_rs::capabilities::{CAPABILITIES, QUARANTINED_UNKNOWNS, ZERO_TELEMETRY};
+use pulseframe_rs::capabilities::{execute_capability, CAPABILITIES, QUARANTINED_UNKNOWNS, ZERO_TELEMETRY};
 use pulseframe_rs::custom_features::{execute_custom_feature, CUSTOM_FEATURES};
 use pulseframe_rs::format::parse_bytes;
 use std::fs;
@@ -18,7 +18,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() || args[0] == "--help" || args[0] == "-h" {
         println!("{} — Clean-room CLI (zero_telemetry={})", env!("CARGO_PKG_NAME"), ZERO_TELEMETRY);
-        println!("USAGE: {} [inspect <file> | verify <file> | capabilities | custom-features | run-feature <name> [input]]", env!("CARGO_PKG_NAME"));
+        println!("USAGE: {} [inspect <file> | verify <file> | capabilities | run-cap <name> [file] | custom-features | run-feature <name> [input]]", env!("CARGO_PKG_NAME"));
         return Ok(());
     }
 
@@ -28,6 +28,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 println!("{} ({}) -> {:?}", cap.id, cap.name, cap.evidence_ids);
             }
             println!("Quarantined unknowns: {}", QUARANTINED_UNKNOWNS.len());
+            Ok(())
+        }
+        "run-cap" => {
+            let name = args.get(1).ok_or("missing <name> argument")?;
+            let bytes = if let Some(path) = args.get(2) { fs::read(path)? } else { Vec::new() };
+            let res = execute_capability(name, &bytes)?;
+            println!("{} ({}): ok={} summary={}", res.id, res.name, res.ok, res.summary);
             Ok(())
         }
         "custom-features" => {

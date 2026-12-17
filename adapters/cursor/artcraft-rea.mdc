@@ -1,0 +1,13 @@
+---
+description: ArtCraft-REA Clean-Room Reverse Engineering & Pure-Rust Reimplementation Rules (Cursor Adapter)
+alwaysApply: false
+---
+
+# ArtCraft-REA (Cursor Rule Adapter)
+
+When asked to reverse-engineer, reimplement cleanly, inspect binary formats, or replace proprietary software workflows in Rust:
+
+1. Read and follow `<skill_dir>/SKILL.md` (`.agents/skills/artcraft-rea/SKILL.md` or `$ARTCRAFT_SKILL_DIR/SKILL.md`) end-to-end across **Phases 0–10**.
+2. **Clean-Room Wall**: Never decompile, disassemble (`Ghidra`/`IDA`), bypass DRM/licensing, or copy target assets/source/strings. Copy `<skill_dir>/templates/AGENTS.md` into the generated project's `AGENTS.md`.
+3. **Observer/Builder Firewall**: Write `SPEC.md` + `spec.json` (`evidence.json` validated strict) before generating Rust code. Record `--mode logged_phases` via `python -m artcraft_rea set-provenance` and `log-phase`.
+4. **Toolchain Gates**: Run `craft` -> `audit-crate` -> `similarity-audit` -> `oracle-verify` (`sample_fixtures` required!) -> `preview-verify --html-out`. Never leave `todo!()` stubs or empty descriptor functions, and report claimed vs. observed coverage honestly.

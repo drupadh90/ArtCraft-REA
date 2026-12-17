@@ -3,7 +3,7 @@
   "crate_name": "studio-blend-rs",
   "crate_kind": "web_app",
   "description": "Unified clean-room audio container + BPM grid studio with Loudness Guard",
-  "evidence_ledger_sha256": "806cddffe30eea753ad3a904133b64894c3b13f6f818ef845dfb70fd1bc19632",
+  "evidence_ledger_sha256": "170f34a2321971cce81d3f15349430a0236942898e84de04bf152daebfa44d96",
   "required_evidence_ids": [
     "EV-T1-001",
     "EV-T1-002",
@@ -21,7 +21,7 @@
   "blend_sources": [
     {
       "source_name": "pulseframe-rs",
-      "spec_path": "examples/pulseframe/spec.json",
+      "spec_path": "D:\\ArtCraft-REA\\examples\\pulseframe\\spec.json",
       "selected_capabilities": [
         "parse_pulseframe",
         "encode_pulseframe"
@@ -31,7 +31,7 @@
     },
     {
       "source_name": "beatgrid-rs",
-      "spec_path": "examples/beatgrid/spec.json",
+      "spec_path": "D:\\ArtCraft-REA\\examples\\beatgrid\\spec.json",
       "selected_capabilities": [
         "snap_tempo_grid"
       ],
@@ -42,6 +42,7 @@
   "format": {
     "format_name": "PulseFrame",
     "magic_ascii": "PFRM",
+    "magic_offset": 0,
     "endianness": "little",
     "header_fields": [
       {
@@ -81,7 +82,11 @@
         "description": "Marks 96 kHz stereo container variant (verified via 1-variable differential fixture)",
         "evidence_id": "EV-T1-001"
       }
-    ]
+    ],
+    "signature_checks": [],
+    "nested_regions": [],
+    "entry_tables": [],
+    "string_tables": []
   },
   "state_machine": {
     "initial_state": "Empty",
@@ -199,6 +204,30 @@
     "expected_ui_markers": [
       "Loudness Guard"
     ]
+  },
+  "sample_fixtures": [
+    "../pulseframe/fixtures/minimal.pfrm",
+    "../pulseframe/fixtures/minimal_flags_bit1.pfrm",
+    "../pulseframe/fixtures/stereo_96k.pfrm"
+  ],
+  "transformation": {
+    "original_target_name": "LegacyAudioBox",
+    "clean_room_product_name": "PulseFrame Clean-Room Suite",
+    "excluded_target_brands": [
+      "LegacyAudioBox"
+    ],
+    "forbidden_target_strings": [
+      "LegacyAudioBox Copyright"
+    ],
+    "forbidden_asset_sha256": [],
+    "allowed_interop_constants": [
+      "PFRM",
+      "META",
+      "DATA",
+      "SYNC"
+    ],
+    "maturity_label": "alpha (0.1.0)",
+    "workflow_coverage_pct": 85
   },
   "unknowns": [
     "[pulseframe-rs] Flags bits 0 and 2..15 outside bit 1 remain unobserved in minimal exports",

@@ -144,6 +144,29 @@
       "unknowns": []
     }
   ],
+  "sample_fixtures": [
+    "fixtures/minimal.pfrm",
+    "fixtures/minimal_flags_bit1.pfrm",
+    "fixtures/stereo_96k.pfrm"
+  ],
+  "transformation": {
+    "original_target_name": "LegacyAudioBox",
+    "clean_room_product_name": "PulseFrame Clean-Room Suite",
+    "excluded_target_brands": [
+      "LegacyAudioBox"
+    ],
+    "forbidden_target_strings": [
+      "LegacyAudioBox Copyright"
+    ],
+    "allowed_interop_constants": [
+      "PFRM",
+      "META",
+      "DATA",
+      "SYNC"
+    ],
+    "maturity_label": "alpha (0.1.0)",
+    "workflow_coverage_pct": 85
+  },
   "unknowns": [
     "Flags bits 0 and 2..15 outside bit 1 remain unobserved in minimal exports",
     "Optional trailing CRC32 checksum chunk format in extended files remains unverified"

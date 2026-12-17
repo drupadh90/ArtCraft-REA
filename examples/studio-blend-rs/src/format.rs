@@ -66,6 +66,18 @@ impl<'a> Reader<'a> {
     fn remaining(&self) -> usize {
         self.data.len().saturating_sub(self.pos)
     }
+    #[allow(dead_code)]
+    fn seek(&mut self, offset: usize) -> Result<(), CleanRoomError> {
+        if offset > self.data.len() {
+            return Err(CleanRoomError::UnexpectedEof {
+                offset: self.data.len(),
+                needed: offset - self.data.len(),
+                available: 0,
+            });
+        }
+        self.pos = offset;
+        Ok(())
+    }
     fn read_exact(&mut self, len: usize) -> Result<&'a [u8], CleanRoomError> {
         let avail = self.remaining();
         if avail < len {
@@ -111,6 +123,9 @@ pub fn parse_bytes(data: &[u8]) -> Result<Document, CleanRoomError> {
         }
     }
 
+    #[allow(unused_variables, unused_assignments)]
+    let mut next_seq_pos: usize = 4;
+    reader.seek(next_seq_pos)?;
     let version_b = reader.read_exact(2)?;
     let version = u16::from_le_bytes([version_b[0], version_b[1]]);
     if u64::from(version) != 1 {
@@ -120,12 +135,20 @@ pub fn parse_bytes(data: &[u8]) -> Result<Document, CleanRoomError> {
             actual: u64::from(version),
         });
     }
+    next_seq_pos = reader.pos;
+    reader.seek(next_seq_pos)?;
     let flags_b = reader.read_exact(2)?;
     let flags = u16::from_le_bytes([flags_b[0], flags_b[1]]);
+    next_seq_pos = reader.pos;
+    reader.seek(next_seq_pos)?;
     let declared_total_bytes_b = reader.read_exact(4)?;
     let declared_total_bytes = u32::from_le_bytes([declared_total_bytes_b[0], declared_total_bytes_b[1], declared_total_bytes_b[2], declared_total_bytes_b[3]]);
+    next_seq_pos = reader.pos;
+    reader.seek(next_seq_pos)?;
     let chunk_count_b = reader.read_exact(4)?;
     let chunk_count = u32::from_le_bytes([chunk_count_b[0], chunk_count_b[1], chunk_count_b[2], chunk_count_b[3]]);
+    next_seq_pos = reader.pos;
+    reader.seek(next_seq_pos)?;
 
     let header = Header {
         version,
@@ -170,12 +193,16 @@ pub fn parse_bytes(data: &[u8]) -> Result<Document, CleanRoomError> {
         });
     }
 
-    Ok(Document { header, chunks })
+    Ok(Document {
+        header,
+        chunks,
+    })
 }
 
 impl Document {
     /// Encodes the document deterministically into bytes (updating any declared size/chunk fields).
     pub fn encode(&self) -> Vec<u8> {
+        #[allow(unused_mut)]
         let mut header = self.header.clone();
         header.chunk_count = self.chunks.len() as u32;
         let mut body = Vec::new();
@@ -215,19 +242,20 @@ fn format_hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    #[allow(dead_code)]
     pub(crate) fn sample_document() -> Document {
-        let header = Header {
-            version: 1u16,
-            flags: 1,
-            declared_total_bytes: 1,
-            chunk_count: 1,
-        };
-        let doc = Document {
-            header,
+        let mut doc = Document {
+            header: Header {
+                version: 1u16,
+                flags: 1,
+                declared_total_bytes: 1,
+                chunk_count: 1,
+            },
             chunks: vec![Chunk { tag: *b"META", payload: b"clean-room".to_vec() }],
         };
-        let bytes = doc.encode();
-        parse_bytes(&bytes).expect("normalized sample document")
+        doc.header.set_stereo_96k(true);
+        let raw = doc.encode();
+        parse_bytes(&raw).expect("normalized sample document")
     }
 
     #[test]
@@ -269,7 +297,7 @@ mod tests {
     #[test]
     fn rejects_every_truncated_prefix() {
         let bytes = sample_document().encode();
-        let probe_limit = bytes.len().min(MAGIC.len() + 8);
+        let probe_limit = bytes.len().min(16);
         for len in 0..probe_limit {
             if len == 0 && bytes.is_empty() { continue; }
             assert!(parse_bytes(&bytes[..len]).is_err(), "expected failure at prefix len {len}");

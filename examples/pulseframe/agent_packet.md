@@ -14,6 +14,19 @@
 - **Quarantined Unknowns**: 2
 - **Blocking Limitations**: 0
 
+## Clean-Room Observer / Builder Provenance
+
+- **Separation Mode**: `separate_agents`
+- **Observer**: `pulseframe-observer`
+- **Builder**: `pulseframe-builder`
+- **Builder Received Only Spec**: `true`
+- **Handoff Notes**: Clean-room differential spec handoff via SpecManifest
+- **Transformation Notes**: Original Rust API and help text; PFRM/META/DATA/SYNC kept for container interoperability
+- **Justified Interoperability Facts**:
+  - `PFRM` — Required 4-byte container header magic for interchange compatibility
+- **Logged Phases**:
+  - `observer` (`observer` / `pulseframe-observer`): Black-box differential fixture observation only
+
 ## Evidence Entries
 
 | ID | Confidence | Source Type | Title | Falsification Check | Unknowns |
@@ -42,11 +55,6 @@
 - **Spec Quarantined Unknowns**:
   - Flags bits 0 and 2..15 outside bit 1 remain unobserved in minimal exports
   - Optional trailing CRC32 checksum chunk format in extended files remains unverified
-
-## Safe Inspection Highlights
-
-- `minimal.inspect.json`: size=76B, sha256=`3c95b2b180f56fd96341bd3b24976f71bb953ceb57018ab9f46d522a75d55d08`, signatures=`custom/unknown`, classification=`structured_binary`, entropy=4.945
-- `stereo_96k.inspect.json`: size=104B, sha256=`f0e007dea05d70fa223b7d8a5830ac4f0f22573a01615c5dfe0ec14918b36b40`, signatures=`custom/unknown`, classification=`structured_binary`, entropy=5.4385
 
 ## Builder Craft-to-Completion Checklist
 1. Preserve clear module boundaries (`error.rs`, `format.rs`, `capabilities.rs`, `lib.rs`).
