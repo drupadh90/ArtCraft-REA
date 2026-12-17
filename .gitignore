@@ -12,3 +12,4 @@ __pycache__/
 
 # Temporary smoke outputs
 .artcraft-smoke/
+.artcraft-*/

@@ -118,12 +118,12 @@ fn resolve_sample_fixtures(
     Ok(resolved)
 }
 
-fn strip_win_verbatim(path: &Path) -> String {
+pub fn strip_win_verbatim(path: &Path) -> String {
     let raw = path.to_string_lossy();
     raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string()
 }
 
-fn make_relative_path(from_dir: &Path, to_file: &Path) -> Option<String> {
+pub fn make_relative_path(from_dir: &Path, to_file: &Path) -> Option<String> {
     let from_comps: Vec<Component<'_>> = from_dir.components().collect();
     let to_comps: Vec<Component<'_>> = to_file.components().collect();
     if from_comps.first() != to_comps.first() {

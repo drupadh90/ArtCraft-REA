@@ -76,8 +76,6 @@ def find_cargo_executable() -> str:
     if cargo_home:
         candidates.append(Path(cargo_home) / "bin" / exe_name)
     candidates.append(Path.home() / ".cargo" / "bin" / exe_name)
-    if os.name == "nt":
-        candidates.append(Path("D:/rust/cargo/bin") / exe_name)
 
     for candidate in candidates:
         if candidate.is_file():

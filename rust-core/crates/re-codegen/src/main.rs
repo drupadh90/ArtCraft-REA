@@ -1,7 +1,7 @@
 //! CLI wrapper for `re-codegen`.
 
 use re_codegen::blend::{blend_specs, BlendInput};
-use re_codegen::generate_crate_with_base;
+use re_codegen::{generate_crate_with_base, make_relative_path, strip_win_verbatim};
 use re_codegen::spec::{
     spec_manifest_json_schema, CrateKind, CustomFeatureSpec, LocalhostPreviewSpec, SpecManifest,
 };
@@ -110,10 +110,38 @@ fn cmd_blend(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         return Err("at least one --source <spec.json>[:cap1,cap2] is required".into());
     }
 
+    let out_parent_canon = {
+        let out_p = Path::new(&out_spec).parent().unwrap_or_else(|| Path::new("."));
+        let dir_to_create = if out_p.as_os_str().is_empty() { Path::new(".") } else { out_p };
+        fs::create_dir_all(dir_to_create)?;
+        fs::canonicalize(dir_to_create)?
+    };
+
     let mut inputs = Vec::with_capacity(source_args.len());
     for (idx, raw) in source_args.iter().enumerate() {
         let (path_str, caps) = parse_source_arg(raw);
-        let spec = SpecManifest::load(&path_str)?;
+        let mut spec = SpecManifest::load(&path_str)?;
+        let src_dir = Path::new(&path_str).parent().unwrap_or_else(|| Path::new("."));
+        spec.sample_fixtures = spec
+            .sample_fixtures
+            .into_iter()
+            .map(|fix| {
+                let p = Path::new(&fix);
+                let resolved = if p.is_file() {
+                    Some(p.to_path_buf())
+                } else if src_dir.join(p).is_file() {
+                    Some(src_dir.join(p))
+                } else {
+                    None
+                };
+                match resolved.and_then(|r| fs::canonicalize(r).ok()) {
+                    Some(canon) => make_relative_path(&out_parent_canon, &canon)
+                        .unwrap_or_else(|| strip_win_verbatim(&canon))
+                        .replace('\\', "/"),
+                    None => fix,
+                }
+            })
+            .collect();
         let source_name = spec.crate_name.clone();
         inputs.push(BlendInput {
             source_name,
